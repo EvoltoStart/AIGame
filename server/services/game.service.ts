@@ -371,7 +371,11 @@ export class GameService {
     );
 
     for (const { aiPlayer, targetId } of results) {
-      const validTarget = getAlivePlayers(game).find(
+      // During tiebreak, AI vote must be restricted to tie candidates
+      const candidatePool = game._tiebreakRetry && game._tiebreakCandidates
+        ? getAlivePlayers(game).filter(p => game._tiebreakCandidates!.includes(p.id))
+        : getAlivePlayers(game);
+      const validTarget = candidatePool.find(
         (p) => p.id === targetId && p.id !== aiPlayer.id
       );
       if (validTarget) {
