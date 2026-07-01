@@ -149,7 +149,7 @@ export function startWhoIsAIGame(game: GameSession): void {
 
   game.status = "speaking";
   game.round = 1;
-  game.currentTurnPlayerId = game.players[0].id;
+  game.currentTurnPlayerId = game.players.find(p => p.alive)?.id ?? game.players[0].id;
   touch(game);
 }
 
@@ -281,7 +281,7 @@ export function advanceWhoIsAITurn(game: GameSession): void {
     }
     game.status = "questioning";
     game.round += 1;
-    game.currentTurnPlayerId = game.players[0]?.id;
+    game.currentTurnPlayerId = game.players.find(p => p.alive)?.id;
     touch(game);
     return;
   }
@@ -376,6 +376,15 @@ export function resolveRoundVotes(game: GameSession): RoundResult {
 export function advanceAfterVoteResolution(game: GameSession): Winner | null {
   if (game.mode === "who_is_ai") return game.winner ?? null;
 
+  // If the human player was eliminated, game ends
+  const human = game.players.find(p => p.type === "human" && p.alive);
+  if (!human) {
+    game.status = "ended";
+    game.winner = "undercover";
+    touch(game);
+    return "undercover";
+  }
+
   const winner = checkWinner(game);
   if (winner) {
     game.status = "ended";
@@ -386,7 +395,7 @@ export function advanceAfterVoteResolution(game: GameSession): Winner | null {
 
   game.round += 1;
   game.status = "speaking";
-  game.currentTurnPlayerId = getHumanPlayer(game).id;
+  game.currentTurnPlayerId = human.id;
   touch(game);
   return null;
 }
@@ -431,36 +440,41 @@ export function resolveWhoIsAIVotes(game: GameSession): RoundResult {
     .filter(([, count]) => count === maxVotes)
     .map(([playerId]) => playerId);
 
-  // Tie → brief discussion then re-vote among tied candidates only
-  if (topCandidates.length > 1 && !game._tiebreakRetry) {
-    game._tiebreakRetry = true;
-    game._tiebreakCandidates = topCandidates;
-    game.status = "speaking";
-    game.round += 1;
-    game.currentTurnPlayerId = alivePlayers[0]?.id;
-    game.currentVotePlayerId = undefined;
-    const noticeResult: RoundResult = {
-      id: createId("round"),
-      round: game.round,
-      eliminatedPlayerId: "",
-      eliminatedPlayerName: "",
-      voteCounts,
-      isTieBroken: true,
-      createdAt: new Date().toISOString()
-    };
-    game.roundResults.push(noticeResult);
-    touch(game);
-    return noticeResult;
+  let eliminatedPlayerId: string | null = null;
+
+  // Tie → discussion then re-vote (up to 3 rounds)
+  if (topCandidates.length > 1) {
+    const retryCount = (game._tiebreakCount ?? 0) + 1;
+    if (retryCount <= 3) {
+      game._tiebreakRetry = true;
+      game._tiebreakCount = retryCount;
+      game._tiebreakCandidates = topCandidates;
+      game.status = "speaking";
+      game.round += 1;
+      game.currentTurnPlayerId = alivePlayers[0]?.id;
+      game.currentVotePlayerId = undefined;
+      const noticeResult: RoundResult = {
+        id: createId("round"), round: game.round,
+        eliminatedPlayerId: "", eliminatedPlayerName: "",
+        voteCounts, isTieBroken: true, createdAt: new Date().toISOString()
+      };
+      game.roundResults.push(noticeResult);
+      touch(game);
+      return noticeResult;
+    }
+    // 3 retries exhausted → random
+    eliminatedPlayerId = pickRandom(topCandidates);
+  } else {
+    eliminatedPlayerId = topCandidates[0];
   }
 
-  // Resolve: single top or tiebreak retry
-  const selectedPlayerId = topCandidates.length === 1 ? topCandidates[0] : pickRandom(topCandidates);
-  const selectedPlayer = getPlayer(game, selectedPlayerId);
-
+  // Eliminate the selected player
+  const selectedPlayer = getPlayer(game, eliminatedPlayerId);
   selectedPlayer.alive = false;
-  game.eliminatedPlayerIds.push(selectedPlayerId);
+  game.eliminatedPlayerIds.push(eliminatedPlayerId);
   delete game._tiebreakRetry;
   delete game._tiebreakCandidates;
+  delete game._tiebreakCount;
 
   // Check victory
   const remainingAIs = aiPlayers.filter(p => p.alive).length;
@@ -482,7 +496,7 @@ export function resolveWhoIsAIVotes(game: GameSession): RoundResult {
   const roundResult: RoundResult = {
     id: createId("round"),
     round: game.round,
-    eliminatedPlayerId: selectedPlayerId,
+    eliminatedPlayerId,
     eliminatedPlayerName: selectedPlayer.name,
     voteCounts,
     isTieBroken: topCandidates.length > 1,
@@ -516,8 +530,8 @@ export function getAlivePlayers(game: GameSession): Player[] {
 }
 
 export function getHumanPlayer(game: GameSession): Player {
-  const player = game.players.find((item) => item.type === "human");
-  if (!player) throw new GameRuleError("缺少真人玩家。");
+  const player = game.players.find((item) => item.type === "human" && item.alive);
+  if (!player) throw new GameRuleError("缺少真人玩家或真人已出局。");
   return player;
 }
 
@@ -534,7 +548,7 @@ export function getNextPendingSpeaker(game: GameSession): Player | null {
 }
 
 export function getWhoIsAIHumanPlayers(game: GameSession): Player[] {
-  return game.players.filter((player) => player.type === "human");
+  return game.players.filter((player) => player.type === "human" && player.alive);
 }
 
 function createPlayer(id: string, name: string, type: Player["type"]): Player {

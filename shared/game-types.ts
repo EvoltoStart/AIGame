@@ -89,6 +89,7 @@ export interface GameSession {
   roomCode?: string;
   displayNames?: Record<string, string>;
   _tiebreakRetry?: boolean;
+  _tiebreakCount?: number;
   _tiebreakCandidates?: string[];
   createdAt: string;
   updatedAt: string;
@@ -128,6 +129,7 @@ export interface PublicGameState {
   latestEvent?: ChatMessage;
   winner?: Winner;
   _tiebreakRetry?: boolean;
+  _tiebreakCount?: number;
   _tiebreakCandidates?: string[];
 }
 

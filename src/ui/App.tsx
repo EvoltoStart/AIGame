@@ -51,7 +51,7 @@ export function App() {
   const tableMessageByPlayer = useMemo(() => buildTableMessageByPlayer(activeTableMessage), [activeTableMessage]);
 
   // ── 30 second turn timer ─────────────────────────────
-  const TURN_SECONDS = 30;
+  const TURN_SECONDS = 60;
   const isMyTurn = actingPlayerId != null && actingPlayerId === game?.playerId;
   const isMyVote = votingPlayerId != null && votingPlayerId === game?.playerId;
   const [turnExpiresAt, setTurnExpiresAt] = useState(0);
@@ -144,6 +144,30 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Poll for room restart: when game ends, check if host started a new game in the same room
+  useEffect(() => {
+    if (!game || game.mode !== "who_is_ai" || game.status !== "ended") return;
+    const session = loadSession();
+    if (!session?.roomCode || session.isHost) return;
+
+    const interval = setInterval(async () => {
+      try {
+        const state = await roomApi.getRoomState(session.roomCode);
+        if (state.gameId && state.gameId !== game.gameId) {
+          const newGame = await gameApi.getGame(state.gameId, session.playerId, session.secret);
+          setResult(null);
+          setInput("");
+          setSelectedTarget("");
+          setActiveTableMessage(null);
+          setVisibleMessages(newGame.messages);
+          setGame(newGame);
+        }
+      } catch { /* host hasn't restarted */ }
+    }, 1500);
+
+    return () => clearInterval(interval);
+  }, [game?.gameId, game?.status, auth]);
+
   // Poll for game updates in who_is_ai mode (including preparing)
   useEffect(() => {
     if (!game || game.mode !== "who_is_ai" || game.status === "ended") return;
@@ -228,27 +252,12 @@ export function App() {
           setVisibleMessages(newGame.messages);
           setGame(newGame);
         });
-        return;
       }
-      // Non-host: poll room state for the new game
-      if (session?.roomCode) {
-        try {
-          const state = await roomApi.getRoomState(session.roomCode);
-          if (state.gameId && state.gameId !== game.gameId) {
-            const newGame = await gameApi.getGame(state.gameId, session.playerId, session.secret);
-            setResult(null);
-            setInput("");
-            setSelectedTarget("");
-            setActiveTableMessage(null);
-            setVisibleMessages(newGame.messages);
-            setGame(newGame);
-          }
-        } catch { /* host hasn't restarted yet */ }
-      }
+      // Non-host: auto-detected by room polling, no action needed
       return;
     }
 
-    // Undercover or manual restart: go to lobby
+    // Undercover: go to lobby
     clearSession();
     setGame(null);
     setResult(null);
@@ -977,10 +986,14 @@ function ResultPanel({ result, onRestart, loading }: { result: GameResult; onRes
           </div>
         ))}
       </div>
-      <button className="primary-button" type="button" onClick={onRestart} disabled={loading}>
-        <RotateCcw size={18} />
-        再来一局
-      </button>
+      {result.mode === "who_is_ai" && !loadSession()?.isHost ? (
+        <p className="waiting-hint" style={{ textAlign: "center" }}>等待房主重开新一轮...</p>
+      ) : (
+        <button className="primary-button" type="button" onClick={onRestart} disabled={loading}>
+          <RotateCcw size={18} />
+          再来一局
+        </button>
+      )}
     </section>
   );
 }
