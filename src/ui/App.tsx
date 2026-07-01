@@ -162,8 +162,14 @@ export function App() {
         const statusChanged = fresh.status !== game.status
           || fresh.currentTurnPlayerId !== game.currentTurnPlayerId
           || fresh.currentVotePlayerId !== game.currentVotePlayerId;
-        if (hasNewMessages || statusChanged) {
+        // During preparing, always update to show new players joining
+        const playerNamesChanged = isPreparing
+          && fresh.players.some(p => p.name !== game.players.find(gp => gp.id === p.id)?.name);
+        if (hasNewMessages || statusChanged || playerNamesChanged) {
           await revealGameUpdate(fresh);
+        } else if (isPreparing) {
+          // Update game state silently during preparing (no animation needed)
+          setGame(fresh);
         }
       } catch {
         // silent poll failure

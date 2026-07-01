@@ -399,15 +399,16 @@ export function resolveWhoIsAIVotes(game: GameSession): RoundResult {
   const humanPlayers = getWhoIsAIHumanPlayers(game);
   const aiPlayers = game.players.filter(p => p.type === "ai");
   const roundVotes = game.votes.filter((vote) => vote.round === game.round);
+
+  // All alive players must vote (humans + AI)
+  const alivePlayers = getAlivePlayers(game);
   const voterIds = new Set(roundVotes.map((vote) => vote.voterId));
-  if (!humanPlayers.every((player) => voterIds.has(player.id))) {
-    throw new GameRuleError("还有真人玩家未投票。");
+  if (!alivePlayers.every((player) => voterIds.has(player.id))) {
+    throw new GameRuleError("还有玩家未投票。");
   }
 
-  // Exclude AI fake votes from counting
-  const aiIds = new Set(aiPlayers.map(p => p.id));
-  const humanVotes = roundVotes.filter((vote) => !aiIds.has(vote.voterId));
-  const voteCounts = countVotes(humanVotes);
+  // All votes count equally — AI votes are real votes
+  const voteCounts = countVotes(roundVotes);
   const entries = Object.entries(voteCounts);
   if (entries.length === 0) {
     game.status = "ended";
@@ -415,8 +416,8 @@ export function resolveWhoIsAIVotes(game: GameSession): RoundResult {
     game.currentVotePlayerId = undefined;
     const fallbackResult: RoundResult = {
       id: createId("round"), round: game.round,
-      eliminatedPlayerId: aiPlayers[0]?.id ?? "",
-      eliminatedPlayerName: aiPlayers[0]?.name ?? "AI",
+      eliminatedPlayerId: "",
+      eliminatedPlayerName: "",
       voteCounts, isTieBroken: false,
       createdAt: new Date().toISOString()
     };
@@ -430,16 +431,13 @@ export function resolveWhoIsAIVotes(game: GameSession): RoundResult {
     .filter(([, count]) => count === maxVotes)
     .map(([playerId]) => playerId);
 
-  // Tie with AI involved → eliminate AI directly
-  const topAI = topCandidates.find(id => aiIds.has(id));
-
-  // Pure tie among humans (no AI in top candidates) → brief discussion then revote
-  if (!topAI && topCandidates.length > 1 && !game._tiebreakRetry) {
+  // Tie → brief discussion then re-vote among tied candidates only
+  if (topCandidates.length > 1 && !game._tiebreakRetry) {
     game._tiebreakRetry = true;
     game._tiebreakCandidates = topCandidates;
     game.status = "speaking";
     game.round += 1;
-    game.currentTurnPlayerId = game.players.find(p => p.alive)?.id;
+    game.currentTurnPlayerId = alivePlayers[0]?.id;
     game.currentVotePlayerId = undefined;
     const noticeResult: RoundResult = {
       id: createId("round"),
@@ -455,8 +453,8 @@ export function resolveWhoIsAIVotes(game: GameSession): RoundResult {
     return noticeResult;
   }
 
-  // Resolve: AI-in-tie or no-tie or retry-after-tiebreak
-  const selectedPlayerId = topAI ?? (topCandidates.length === 1 ? topCandidates[0] : pickRandom(topCandidates));
+  // Resolve: single top or tiebreak retry
+  const selectedPlayerId = topCandidates.length === 1 ? topCandidates[0] : pickRandom(topCandidates);
   const selectedPlayer = getPlayer(game, selectedPlayerId);
 
   selectedPlayer.alive = false;

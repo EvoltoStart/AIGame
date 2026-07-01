@@ -5,41 +5,9 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="88d1764e-54b8-4c57-afcb-0056a4490d31" name="更改" comment="">
-      <change afterPath="$PROJECT_DIR$/.dockerignore" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/CLAUDE.md" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/Dockerfile" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/server/controllers/room.controller.ts" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/server/middleware/auth.middleware.ts" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/server/repositories/memory-room.repository.ts" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/server/repositories/room.repository.ts" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/server/routes/room.routes.ts" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/shared/room-types.ts" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/src/api/room-api.ts" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/src/ui/LobbyScreen.tsx" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/src/ui/WaitingRoom.tsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/.env.example" beforeDir="false" afterPath="$PROJECT_DIR$/.env.example" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/server/ai/ai-config.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/ai/ai-config.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/server/ai/ai-orchestrator.service.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/ai/ai-orchestrator.service.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/server/ai/ai-output-validator.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/ai/ai-output-validator.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/server/ai/ai-prompts.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/ai/ai-prompts.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/server/ai/ai-provider.test.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/ai/ai-provider.test.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/server/ai/ai-provider.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/ai/ai-provider.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/server/ai/ai-types.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/ai/ai-types.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/server/ai/mock-ai-provider.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/ai/mock-ai-provider.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/server/ai/openai-ai-provider.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/ai/openai-ai-provider.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/server/controllers/game.controller.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/controllers/game.controller.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.gitignore" beforeDir="false" afterPath="$PROJECT_DIR$/.gitignore" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/server/domain/game-engine.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/domain/game-engine.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/server/index.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/index.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/server/routes/game.routes.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/routes/game.routes.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/server/serializers/public-game.serializer.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/serializers/public-game.serializer.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/server/services/game.service.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/services/game.service.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/shared/game-types.ts" beforeDir="false" afterPath="$PROJECT_DIR$/shared/game-types.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/api/game-api.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/api/game-api.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/styles.css" beforeDir="false" afterPath="$PROJECT_DIR$/src/styles.css" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/types/game.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/types/game.ts" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/src/ui/App.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/ui/App.tsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/vite.config.ts" beforeDir="false" afterPath="$PROJECT_DIR$/vite.config.ts" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
