@@ -69,7 +69,9 @@ const humanLikePrompt = buildHumanLikeSpeechMessages({
 })[0].content;
 assert.ok(humanLikePrompt.includes('藏了一个AI'));
 assert.ok(humanLikePrompt.includes('话题是'));
-assert.ok(humanLikePrompt.includes('绝对不提AI'));
+assert.ok(humanLikePrompt.includes('我不是AI'));
+assert.ok(humanLikePrompt.includes('你更像AI'));
+assert.ok(humanLikePrompt.includes('绝对不提模型'));
 
 assert.deepEqual(
   shufflePlayers(["ai_1", "ai_2", "ai_3"], createFixedRandom([0.1, 0.8])),
