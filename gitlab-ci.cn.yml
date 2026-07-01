@@ -1,0 +1,93 @@
+image: 172.22.5.114/ldx-api/docker:27
+
+services:
+  - name: 172.22.5.114/ldx-api/docker:27-dind
+    alias: docker
+    command:
+      - "--host=tcp://0.0.0.0:2375"
+      - "--tls=false"
+      - "--insecure-registry=172.22.5.114"
+      - "--registry-mirror=https://docker.m.daocloud.io"
+
+stages:
+  - docker
+
+default:
+  tags:
+    - k8s
+
+variables:
+  GIT_STRATEGY: "clone"
+  DOCKER_TLS_CERTDIR: ""
+  HEALTHCHECK_TCP_PORT: "2375"
+  CICD_CONFIG_PATH: "config.cn.yaml"
+  DOCKER_BUILDKIT: "1"
+
+before_script:
+  - 'git reset --hard HEAD'
+  - 'git clean -fdx'
+  - |
+    set -eu
+
+    load_cicd_value() {
+      key="$1"
+      awk -v key="${key}" '
+        /^[[:space:]]*cicd:[[:space:]]*$/ {
+          in_section = 1
+          next
+        }
+        in_section && /^[^[:space:]#][^:]*:/ {
+          exit
+        }
+        in_section {
+          line = $0
+          sub(/[[:space:]]+#.*/, "", line)
+          if (match(line, "^[[:space:]]+" key ":[[:space:]]*")) {
+            sub("^[[:space:]]+" key ":[[:space:]]*", "", line)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+            if ((substr(line, 1, 1) == "\"" && substr(line, length(line), 1) == "\"") ||
+                (substr(line, 1, 1) == "'"'"'" && substr(line, length(line), 1) == "'"'"'")) {
+              line = substr(line, 2, length(line) - 2)
+            }
+            print line
+            exit
+          }
+        }
+      ' "${CICD_CONFIG_PATH:-config.cn.yaml}"
+    }
+
+    require_cicd_value() {
+      key="$1"
+      value="$(load_cicd_value "${key}")"
+      if [ -z "${value}" ]; then
+        echo "Missing cicd.${key} in ${CICD_CONFIG_PATH:-config.cn.yaml}"
+        exit 1
+      fi
+      printf "%s" "${value}"
+    }
+
+    export DOCKER_HOST="$(require_cicd_value docker_host)"
+    export DOCKER_DRIVER="$(require_cicd_value docker_driver)"
+    export HARBOR_ADDRESS="$(require_cicd_value harbor_address)"
+    export HARBOR_PROJECT="$(require_cicd_value harbor_project)"
+    export IMAGE_REPO="$(require_cicd_value image_repo)"
+    export CI_REGISTRY_USER="$(require_cicd_value registry_user)"
+    export CI_REGISTRY_PASSWORD="$(require_cicd_value registry_password)"
+  - 'export IMAGE_NAME="${HARBOR_ADDRESS}/${HARBOR_PROJECT}/${IMAGE_REPO}:${CI_COMMIT_TAG}"'
+  - 'echo "Running tag ${CI_COMMIT_TAG}"'
+  - 'echo "Target image: ${IMAGE_NAME}"'
+  - 'printf "%s" "${CI_COMMIT_TAG}" > VERSION'
+  - 'until docker info; do echo "Waiting for docker daemon..."; sleep 2; done'
+
+docker_build_cn_and_push:
+  stage: docker
+  script:
+    - 'echo "Login Harbor..."'
+    - 'docker login "${HARBOR_ADDRESS}" -u "${CI_REGISTRY_USER}" -p "${CI_REGISTRY_PASSWORD}"'
+    - 'echo "Build source commit: ${CI_COMMIT_SHA}"'
+    - 'echo "Build image with domestic sources: ${IMAGE_NAME}"'
+    - 'docker build --pull -f Dockerfile -t "${IMAGE_NAME}" .'
+    - 'docker push "${IMAGE_NAME}"'
+    - 'docker rmi "${IMAGE_NAME}" || true'
+  rules:
+    - if: '$CI_COMMIT_TAG'
