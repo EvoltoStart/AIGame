@@ -26,6 +26,9 @@ import type { GameRepository } from "../repositories/game.repository";
 import type { RoomRepository } from "../repositories/room.repository";
 import { serializePublicGame, serializeResult } from "../serializers/public-game.serializer";
 
+const defaultAIReplyDelayMinMs = 900;
+const defaultAIReplyDelayMaxMs = 2600;
+
 export class GameService {
   constructor(
     private readonly repository: GameRepository,
@@ -204,7 +207,7 @@ export class GameService {
       const speechResults = await Promise.all(
         pendingSpeakers.map(async (aiPlayer) => ({
           aiPlayer,
-          speech: await this.ai.generateSpeech(game, aiPlayer)
+          speech: await withAIReplyDelay(this.ai.generateSpeech(game, aiPlayer))
         }))
       );
       for (const { aiPlayer, speech } of speechResults) {
@@ -239,7 +242,7 @@ export class GameService {
       const discResults = await Promise.all(
         pendingDiscussers.map(async (aiPlayer) => ({
           aiPlayer,
-          discussion: await this.ai.generateDiscussion(game, aiPlayer, content)
+          discussion: await withAIReplyDelay(this.ai.generateDiscussion(game, aiPlayer, content))
         }))
       );
       for (const { aiPlayer, discussion } of discResults) {
@@ -371,7 +374,7 @@ export class GameService {
       const results = await Promise.all(
         allPendingAIs.map(async (aiPlayer) => ({
           aiPlayer,
-          speech: await this.ai.generateHumanLikeSpeech(game, aiPlayer)
+          speech: await withAIReplyDelay(this.ai.generateHumanLikeSpeech(game, aiPlayer))
         }))
       );
 
@@ -388,7 +391,7 @@ export class GameService {
     while (game.status !== "ended" && !human.alive) {
       if (game.status === "speaking") {
         for (const aiPlayer of getPendingAIPlayers(game, "speech")) {
-          const aiSpeech = await this.ai.generateSpeech(game, aiPlayer);
+          const aiSpeech = await withAIReplyDelay(this.ai.generateSpeech(game, aiPlayer));
           addSpeech(game, aiPlayer.id, aiSpeech);
         }
         moveToDiscussionIfRoundSpeechesComplete(game);
@@ -396,7 +399,7 @@ export class GameService {
 
       if (game.status === "discussion") {
         for (const aiPlayer of getPendingAIPlayers(game, "discussion")) {
-          const aiDiscussion = await this.ai.generateDiscussion(game, aiPlayer, "我已出局，剩下你们继续判断。");
+          const aiDiscussion = await withAIReplyDelay(this.ai.generateDiscussion(game, aiPlayer, "我已出局，剩下你们继续判断。"));
           addDiscussion(game, aiPlayer.id, aiDiscussion);
         }
         moveToVotingIfRoundDiscussionsComplete(game);
@@ -467,4 +470,27 @@ export function shufflePlayers<T>(players: T[], random: () => number = Math.rand
     [result[index], result[swapIndex]] = [result[swapIndex], result[index]];
   }
   return result;
+}
+
+async function withAIReplyDelay<T>(result: Promise<T>): Promise<T> {
+  const [value] = await Promise.all([result, wait(randomAIReplyDelayMs())]);
+  return value;
+}
+
+function randomAIReplyDelayMs(): number {
+  const min = readDelayEnv("AI_REPLY_DELAY_MIN_MS", defaultAIReplyDelayMinMs);
+  const max = readDelayEnv("AI_REPLY_DELAY_MAX_MS", defaultAIReplyDelayMaxMs);
+  const lower = Math.max(0, Math.min(min, max));
+  const upper = Math.max(lower, Math.max(min, max));
+
+  return Math.round(lower + Math.random() * (upper - lower));
+}
+
+function readDelayEnv(key: string, fallback: number): number {
+  const value = Number(process.env[key]);
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
