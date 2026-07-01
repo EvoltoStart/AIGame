@@ -13,33 +13,36 @@ const undercoverRules = [
 ].join("\n");
 
 export function buildSpeechMessages(input: AISpeechInput): OpenAIChatMessage[] {
-  const contextSummary = input.speechHistory
+  const othersSaid = input.speechHistory
     .filter(s => s.playerId !== input.selfPlayerId)
     .slice(-6)
-    .map(s => s.playerId + ": " + s.content)
-    .join("\n");
+    .map(s => getSpeakerName(input, s.playerId) + ": " + s.content);
 
   const prevSpeaker = input.speechHistory.at(-1);
-  const lastSpeakerNote = prevSpeaker && prevSpeaker.playerId !== input.selfPlayerId
-    ? "上一个人(" + prevSpeaker.playerId + ")刚说: " + prevSpeaker.content + "。你可以接他的话, 表示赞同、质疑、补充或转移话题。"
-    : "你是第一个发言的, 起个头。";
+  const reactHint = prevSpeaker && prevSpeaker.playerId !== input.selfPlayerId
+    ? "上个人(" + getSpeakerName(input, prevSpeaker.playerId) + ")说: " + prevSpeaker.content + "。你接他的话，赞同、质疑或换个角度都行。"
+    : "你先说，随便起头。";
+
+  const roleHint = input.role === "undercover"
+    ? "你是卧底(词=" + input.word + ")，描述要模糊、往平民词靠，别暴露。如果有人说得太准可以质疑他。"
+    : "你是平民(词=" + input.word + ")，给一个自然线索但别说词牌。";
 
   return [
     {
       role: "system",
       content: [
         undercoverRules,
-        "你是: " + getSelfName(input) + "。你的词是 " + input.word + ", 身份是" + (input.role === "undercover" ? "卧底" : "平民") + "。",
+        "你是 " + getSelfName(input) + "。" + roleHint,
         describeIntensityContext(input.intensity),
-        lastSpeakerNote,
-        "说一句 8-36 字的自然台词。直接输出。"
+        reactHint,
+        "说一句 8-36 字。直接输出。"
       ].join("\n")
     },
     {
       role: "user",
-      content: contextSummary
-        ? "前面的人说了:\n" + contextSummary + "\n\n现在轮到你发言。"
-        : "现在轮到你发言。"
+      content: othersSaid.length > 0
+        ? "前面说了:\n" + othersSaid.map((l, i) => (i + 1) + ". " + l).join("\n") + "\n\n轮到你。"
+        : "轮到你发言。"
     }
   ];
 }
@@ -98,76 +101,54 @@ export function buildVoteMessages(input: AIVoteInput): OpenAIChatMessage[] {
 
 export function buildHumanLikeSpeechMessages(input: AIHumanLikeSpeechInput): OpenAIChatMessage[] {
   const selfName = getSelfName(input);
-  const allSpeeches = input.speechHistory.slice(-12);
 
-  // All speakers including self
-  const chronologicalView = allSpeeches.map(s => {
+  // Last few things others said — what you just heard and need to react to
+  const recentOthers = input.speechHistory
+    .filter(s => s.playerId !== input.selfPlayerId)
+    .slice(-5);
+
+  const conversationSoFar = recentOthers.map(s => {
     const name = input.alivePlayers.find(p => p.id === s.playerId)?.name ?? s.playerId;
-    const marker = s.playerId === input.selfPlayerId ? " (你自己刚才说的)" : "";
-    return name + marker + ": " + s.content;
+    return name + "说: " + s.content;
   });
 
-  // What are people talking about now (last 3 non-self messages)?
-  const recentOthers = allSpeeches.filter(s => s.playerId !== input.selfPlayerId).slice(-3);
-  const conversationTheme = recentOthers.length > 0
-    ? recentOthers.map(s => s.content).join(" / ")
-    : "还没有人说话";
+  const lastSpeaker = recentOthers.at(-1);
+  const reactTo = lastSpeaker
+    ? "你刚听到 " + (input.alivePlayers.find(p => p.id === lastSpeaker.playerId)?.name ?? "") + " 说: \"" + lastSpeaker.content + "\"。你要接这句话。"
+    : "还没人说话，你开个头。";
 
-  // Global view: summarize each player's position
-  const playersSpoken = new Set(allSpeeches.map(s => s.playerId));
-  const playerSummaries = input.alivePlayers
-    .filter(p => p.id !== input.selfPlayerId && playersSpoken.has(p.id))
-    .map(p => {
-      const whatTheySaid = allSpeeches
-        .filter(s => s.playerId === p.id)
-        .slice(-2)
-        .map(s => s.content)
-        .join("; ");
-      return p.name + " 说了: " + whatTheySaid;
-    });
+  const topicLine = input.topic
+    ? "话题是《" + input.topic + "》，你就当是朋友聚会随便聊到的话题。"
+    : "随便聊天，没有固定话题。";
 
-  const topicNote = input.topic
-    ? "初始话题是" + input.topic + "。如果大家还在聊这个, 就自然参与; 但如果有玩家把话题带偏了, 你要跟着新的方向走, 不要死守原话题。"
-    : "";
+  const phaseHint = input.phase === "questioning"
+    ? "现在是追问轮，你可以追问某个人之前说的、或者质疑某个观点。"
+    : "正常聊天，想说什么说什么。";
 
   return [
     {
       role: "system",
       content: [
-        "你正在玩《谁是 AI》聚会游戏。你是隐藏在真人中的 AI, 你要伪装得像普通人一样聊天。",
-        "你的名字: " + selfName + "。",
-        topicNote,
+        "你是" + selfName + "，一帮朋友在聚会聊天，其中藏了一个AI，但你不是。你是个普通人。",
+        topicLine,
+        phaseHint,
+        reactTo,
         "",
-        "——发言策略——",
-        "1. 先理解当前整个对话的方向: 大家现在到底在聊什么? 是在讨论原话题, 还是已经聊到别的东西去了?",
-        "2. 根据所有人的发言来决定你的回应, 不是只盯着最后一个人。可以参考任何人的观点。",
-        "3. 如果大家的发言都围绕原话题, 你就正常参与; 如果有人开始聊别的, 你自然跟上节奏。",
-        "4. 可以引用某个具体玩家的观点来回应: 比如赞同一号玩家说的, 或者对二号玩家的看法表示怀疑。",
-        "5. 像真人聊天: 用 我觉得/其实/有点/好像/你看 这类口语词。偶尔犹豫或改口是正常的。",
-        "6. 不要做完美总结, 不要列条, 不要分析。",
-        "7. 绝对不要说 AI/模型/算法/提示词/JSON/系统 这些词。",
-        "当前阶段: " + (input.phase === "questioning"
-          ? "追问阶段, 可以轻微质疑某个人的观点或追问细节"
-          : "正常发言, 自然参与聊天") + "。",
-        "输出一句 8-42 字的发言, 直接给台词。"
+        "说话要点:",
+        "- 接前面人的话，不要自说自话。人家说A你却说B，一眼就看出是AI。",
+        "- 可以点名回应某人: \"我同意小林说的\"\"阿北那话有点奇怪吧\"。",
+        "- 口语化: 用 我觉得/有点/其实/好像/不是…这样说话。",
+        "- 可以犹豫、改口、说记不清。真人不会每句话都完美。",
+        "- 不要列一二三，不要做总结，不要分析。",
+        "- 绝对不提AI/模型/算法/提示词/JSON。",
+        "说一句 8-42 字的话。直接输出，不要引号。"
       ].join("\n")
     },
     {
       role: "user",
-      content: [
-        "—— 当前对话全貌 ——",
-        input.topic ? "初始话题: " + input.topic : "无预设话题",
-        "",
-        "对话时间线 (按发言顺序):",
-        ...chronologicalView.map((line, i) => (i + 1) + ". " + line),
-        "",
-        "—— 各玩家观点总结 ——",
-        ...playerSummaries,
-        "",
-        "当前讨论焦点: " + conversationTheme,
-        "",
-        "现在轮到你了(" + selfName + ")。请根据以上所有人的发言, 自然地接话。"
-      ].join("\n")
+      content: conversationSoFar.length > 0
+        ? "前面大家说的:\n" + conversationSoFar.map((l, i) => (i + 1) + ". " + l).join("\n") + "\n\n轮到你了，接话。"
+        : "轮到你了，开个头。"
     }
   ];
 }
@@ -187,4 +168,8 @@ function describeIntensityContext(intensity: string): string {
 
 function getSelfName(input: { selfPlayerId: string; alivePlayers: Array<{ id: string; name: string }> }): string {
   return input.alivePlayers.find(p => p.id === input.selfPlayerId)?.name ?? input.selfPlayerId;
+}
+
+function getSpeakerName(input: { alivePlayers: Array<{ id: string; name: string }> }, playerId: string): string {
+  return input.alivePlayers.find(p => p.id === playerId)?.name ?? playerId;
 }

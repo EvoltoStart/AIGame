@@ -214,7 +214,41 @@ export function App() {
     });
   }
 
-  function handleRestart() {
+  async function handleRestart() {
+    const session = loadSession();
+    // Who-is-AI: restart within the same room
+    if (game?.mode === "who_is_ai" && game.status === "ended") {
+      if (session?.isHost) {
+        await run(async () => {
+          const newGame = await gameApi.restartGame(game.gameId, auth?.playerId, auth?.secret);
+          setResult(null);
+          setInput("");
+          setSelectedTarget("");
+          setActiveTableMessage(null);
+          setVisibleMessages(newGame.messages);
+          setGame(newGame);
+        });
+        return;
+      }
+      // Non-host: poll room state for the new game
+      if (session?.roomCode) {
+        try {
+          const state = await roomApi.getRoomState(session.roomCode);
+          if (state.gameId && state.gameId !== game.gameId) {
+            const newGame = await gameApi.getGame(state.gameId, session.playerId, session.secret);
+            setResult(null);
+            setInput("");
+            setSelectedTarget("");
+            setActiveTableMessage(null);
+            setVisibleMessages(newGame.messages);
+            setGame(newGame);
+          }
+        } catch { /* host hasn't restarted yet */ }
+      }
+      return;
+    }
+
+    // Undercover or manual restart: go to lobby
     clearSession();
     setGame(null);
     setResult(null);

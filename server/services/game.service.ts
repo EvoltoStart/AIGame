@@ -65,6 +65,49 @@ export class GameService {
     await this.repository.save(game);
   }
 
+  async restartGame(gameId: string, hostPlayerId: string): Promise<PublicGameState> {
+    const oldGame = await this.requireGame(gameId);
+    if (oldGame.mode !== "who_is_ai") {
+      throw new GameRuleError("仅谁是 AI 模式支持重开。");
+    }
+    if (!oldGame.roomCode) {
+      throw new GameRuleError("游戏缺少房间信息。");
+    }
+
+    const room = await this.roomRepository.get(oldGame.roomCode);
+    if (!room) throw new GameRuleError("房间不存在。");
+    if (room.hostPlayerId !== hostPlayerId) {
+      throw new GameRuleError("只有房主可以重开游戏。");
+    }
+
+    // Build player slots from the room
+    const playerSlots: Array<{ id: string; name: string }> = room.players.map((p, i) => ({
+      id: p.id,
+      name: p.name
+    }));
+    // Add AI slots
+    const aiCount = oldGame.players.filter(p => p.type === "ai" || p.id.includes("_ai")).length;
+    for (let i = 0; i < aiCount; i += 1) {
+      const suffix = i === 0 ? "ai" : `ai${i + 1}`;
+      playerSlots.push({ id: `room_${oldGame.roomCode}_${suffix}`, name: "神秘玩家" });
+    }
+
+    // Generate new topic
+    let topic = room.topic;
+    try {
+      topic = await this.generateTopic();
+      room.topic = topic;
+    } catch { /* keep old topic */ }
+
+    const newGame = await this.createPreparingGame(oldGame.roomCode, playerSlots, topic);
+
+    room.gameId = newGame.gameId;
+    room.updatedAt = new Date().toISOString();
+    await this.roomRepository.save(room);
+
+    return newGame;
+  }
+
   async generateTopic(): Promise<string> {
     try {
       const topic = await this.ai.generateTopic();
