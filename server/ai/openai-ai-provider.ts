@@ -26,11 +26,11 @@ export class OpenAICompatibleProvider implements AIProvider {
   }
 
   generateSpeech(input: AISpeechInput): Promise<string> {
-    return this.createChatCompletion(this.config.speechModel, buildSpeechMessages(input));
+    return this.createChatCompletion(this.getPlayerModel(input.selfPlayerId, this.config.speechModel), buildSpeechMessages(input));
   }
 
   generateDiscussion(input: AIDiscussionInput): Promise<string> {
-    return this.createChatCompletion(this.config.discussionModel, buildDiscussionMessages(input));
+    return this.createChatCompletion(this.getPlayerModel(input.selfPlayerId, this.config.discussionModel), buildDiscussionMessages(input));
   }
 
   generateHumanLikeSpeech(input: AIHumanLikeSpeechInput): Promise<string> {
@@ -50,10 +50,14 @@ export class OpenAICompatibleProvider implements AIProvider {
   }
 
   async generateVote(input: AIVoteInput): Promise<string> {
-    const content = await this.createChatCompletion(this.config.voteModel, buildVoteMessages(input), {
+    const content = await this.createChatCompletion(this.getPlayerModel(input.selfPlayerId, this.config.voteModel), buildVoteMessages(input), {
       temperature: 0.1
     });
     return parseVoteTargetId(content);
+  }
+
+  private getPlayerModel(playerId: string, fallbackModel: string): string {
+    return this.config.playerModels[playerId] ?? fallbackModel;
   }
 
   private async createChatCompletion(

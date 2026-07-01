@@ -7,6 +7,7 @@ export interface OpenAIModelConfig {
   speechModel: string;
   discussionModel: string;
   voteModel: string;
+  playerModels: Record<string, string>;
   timeoutMs: number;
 }
 
@@ -23,6 +24,11 @@ export function loadAIConfig(env: NodeJS.ProcessEnv = process.env): OpenAIModelC
     speechModel: readEnv(env.OPENAI_SPEECH_MODEL, model),
     discussionModel: readEnv(env.OPENAI_DISCUSSION_MODEL, model),
     voteModel: readEnv(env.OPENAI_VOTE_MODEL, model),
+    playerModels: {
+      ai_1: readEnv(env.OPENAI_AI_1_MODEL, model),
+      ai_2: readEnv(env.OPENAI_AI_2_MODEL, model),
+      ai_3: readEnv(env.OPENAI_AI_3_MODEL, model)
+    },
     timeoutMs: readPositiveNumber(env.AI_TIMEOUT_MS, 30000)
   };
 }
