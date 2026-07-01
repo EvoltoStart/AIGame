@@ -207,11 +207,22 @@ export class GameService {
       const speechResults = await Promise.all(
         pendingSpeakers.map(async (aiPlayer) => ({
           aiPlayer,
-          speech: await withAIReplyDelay(this.ai.generateSpeech(game, aiPlayer))
+          speech: await withAIReplyDelay(
+            this.ai.generateSpeech(game, aiPlayer),
+            { game, player: aiPlayer, action: "speech" }
+          )
         }))
       );
+      const usedTexts = game.speeches.map((speech) => speech.content);
       for (const { aiPlayer, speech } of speechResults) {
-        addSpeech(game, aiPlayer.id, speech);
+        const distinctSpeech = await ensureDistinctAIReply(
+          speech,
+          usedTexts,
+          () => withAIReplyDelay(this.ai.generateSpeech(game, aiPlayer), { game, player: aiPlayer, action: "speech_retry" }),
+          { game, player: aiPlayer, action: "speech" }
+        );
+        usedTexts.push(distinctSpeech);
+        addSpeech(game, aiPlayer.id, distinctSpeech);
       }
     }
 
@@ -242,11 +253,22 @@ export class GameService {
       const discResults = await Promise.all(
         pendingDiscussers.map(async (aiPlayer) => ({
           aiPlayer,
-          discussion: await withAIReplyDelay(this.ai.generateDiscussion(game, aiPlayer, content))
+          discussion: await withAIReplyDelay(
+            this.ai.generateDiscussion(game, aiPlayer, content),
+            { game, player: aiPlayer, action: "discussion" }
+          )
         }))
       );
+      const usedTexts = [...game.speeches, ...game.discussions].map((item) => item.content);
       for (const { aiPlayer, discussion } of discResults) {
-        addDiscussion(game, aiPlayer.id, discussion);
+        const distinctDiscussion = await ensureDistinctAIReply(
+          discussion,
+          usedTexts,
+          () => withAIReplyDelay(this.ai.generateDiscussion(game, aiPlayer, content), { game, player: aiPlayer, action: "discussion_retry" }),
+          { game, player: aiPlayer, action: "discussion" }
+        );
+        usedTexts.push(distinctDiscussion);
+        addDiscussion(game, aiPlayer.id, distinctDiscussion);
       }
     }
 
@@ -291,10 +313,14 @@ export class GameService {
       const voteResults = await Promise.all(
         pendingVoters.map(async (aiPlayer) => ({
           aiPlayer,
-          targetId: await this.ai.generateVote(game, aiPlayer)
+          targetId: await withAIVoteDelay(
+            this.ai.generateVote(game, aiPlayer),
+            { game, player: aiPlayer, action: "vote" }
+          )
         }))
       );
       for (const { aiPlayer, targetId } of voteResults) {
+        logAIEvent("vote_added", { game, player: aiPlayer, action: "vote", targetId });
         addVote(game, aiPlayer.id, targetId);
       }
     }
@@ -332,9 +358,13 @@ export class GameService {
     const results = await Promise.all(
       aiPlayers.map(async (aiPlayer) => {
         try {
-          const targetId = await this.ai.generateVote(game, aiPlayer);
+          const targetId = await withAIVoteDelay(
+            this.ai.generateVote(game, aiPlayer),
+            { game, player: aiPlayer, action: "hidden_vote" }
+          );
           return { aiPlayer, targetId };
         } catch {
+          logAIEvent("vote_failed", { game, player: aiPlayer, action: "hidden_vote" });
           return { aiPlayer, targetId: "" };
         }
       })
@@ -345,10 +375,14 @@ export class GameService {
         (p) => p.id === targetId && p.id !== aiPlayer.id
       );
       if (validTarget) {
+        logAIEvent("vote_added", { game, player: aiPlayer, action: "hidden_vote", targetId: validTarget.id });
         addVote(game, aiPlayer.id, validTarget.id);
       } else {
         const fallback = getAlivePlayers(game).find(p => p.id !== aiPlayer.id);
-        if (fallback) addVote(game, aiPlayer.id, fallback.id);
+        if (fallback) {
+          logAIEvent("vote_fallback", { game, player: aiPlayer, action: "hidden_vote", targetId: fallback.id });
+          addVote(game, aiPlayer.id, fallback.id);
+        }
       }
     }
   }
@@ -370,13 +404,24 @@ export class GameService {
       const results = await Promise.all(
         allPendingAIs.map(async (aiPlayer) => ({
           aiPlayer,
-          speech: await withAIReplyDelay(this.ai.generateHumanLikeSpeech(game, aiPlayer))
+          speech: await withAIReplyDelay(
+            this.ai.generateHumanLikeSpeech(game, aiPlayer),
+            { game, player: aiPlayer, action: "human_like_speech" }
+          )
         }))
       );
 
       // Add speeches in player order to maintain turn sequence
+      const usedTexts = game.speeches.map((speech) => speech.content);
       for (const { aiPlayer, speech } of results) {
-        addSpeech(game, aiPlayer.id, speech);
+        const distinctSpeech = await ensureDistinctAIReply(
+          speech,
+          usedTexts,
+          () => withAIReplyDelay(this.ai.generateHumanLikeSpeech(game, aiPlayer), { game, player: aiPlayer, action: "human_like_speech_retry" }),
+          { game, player: aiPlayer, action: "human_like_speech" }
+        );
+        usedTexts.push(distinctSpeech);
+        addSpeech(game, aiPlayer.id, distinctSpeech);
         advanceWhoIsAITurn(game);
       }
     }
@@ -387,23 +432,36 @@ export class GameService {
     while (game.status !== "ended" && !human.alive) {
       if (game.status === "speaking") {
         for (const aiPlayer of getPendingAIPlayers(game, "speech")) {
-          const aiSpeech = await withAIReplyDelay(this.ai.generateSpeech(game, aiPlayer));
-          addSpeech(game, aiPlayer.id, aiSpeech);
+          const aiSpeech = await withAIReplyDelay(this.ai.generateSpeech(game, aiPlayer), { game, player: aiPlayer, action: "auto_speech" });
+          const usedTexts = game.speeches.map((speech) => speech.content);
+          addSpeech(game, aiPlayer.id, await ensureDistinctAIReply(
+            aiSpeech,
+            usedTexts,
+            () => withAIReplyDelay(this.ai.generateSpeech(game, aiPlayer), { game, player: aiPlayer, action: "auto_speech_retry" }),
+            { game, player: aiPlayer, action: "auto_speech" }
+          ));
         }
         moveToDiscussionIfRoundSpeechesComplete(game);
       }
 
       if (game.status === "discussion") {
         for (const aiPlayer of getPendingAIPlayers(game, "discussion")) {
-          const aiDiscussion = await withAIReplyDelay(this.ai.generateDiscussion(game, aiPlayer, "我已出局，剩下你们继续判断。"));
-          addDiscussion(game, aiPlayer.id, aiDiscussion);
+          const aiDiscussion = await withAIReplyDelay(this.ai.generateDiscussion(game, aiPlayer, "我已出局，剩下你们继续判断。"), { game, player: aiPlayer, action: "auto_discussion" });
+          const usedTexts = [...game.speeches, ...game.discussions].map((item) => item.content);
+          addDiscussion(game, aiPlayer.id, await ensureDistinctAIReply(
+            aiDiscussion,
+            usedTexts,
+            () => withAIReplyDelay(this.ai.generateDiscussion(game, aiPlayer, "我已出局，剩下你们继续判断。"), { game, player: aiPlayer, action: "auto_discussion_retry" }),
+            { game, player: aiPlayer, action: "auto_discussion" }
+          ));
         }
         moveToVotingIfRoundDiscussionsComplete(game);
       }
 
       if (game.status === "voting") {
         for (const aiPlayer of getPendingAIPlayers(game, "vote")) {
-          const aiTargetId = await this.ai.generateVote(game, aiPlayer);
+          const aiTargetId = await withAIVoteDelay(this.ai.generateVote(game, aiPlayer), { game, player: aiPlayer, action: "auto_vote" });
+          logAIEvent("vote_added", { game, player: aiPlayer, action: "auto_vote", targetId: aiTargetId });
           addVote(game, aiPlayer.id, aiTargetId);
         }
         resolveRoundVotes(game);
@@ -468,14 +526,32 @@ export function shufflePlayers<T>(players: T[], random: () => number = Math.rand
   return result;
 }
 
-async function withAIReplyDelay<T>(result: Promise<T>): Promise<T> {
-  const [value] = await Promise.all([result, wait(randomAIReplyDelayMs())]);
+async function withAIReplyDelay<T>(result: Promise<T>, context: AILogContext): Promise<T> {
+  const delayMs = randomAIReplyDelayMs();
+  logAIEvent("reply_wait", { ...context, delayMs });
+  const [value] = await Promise.all([measureAIResult(result, context), wait(delayMs)]);
+  return value;
+}
+
+async function withAIVoteDelay<T>(result: Promise<T>, context: AILogContext): Promise<T> {
+  const delayMs = randomAIVoteDelayMs();
+  logAIEvent("vote_wait", { ...context, delayMs });
+  const [value] = await Promise.all([measureAIResult(result, context), wait(delayMs)]);
   return value;
 }
 
 function randomAIReplyDelayMs(): number {
   const min = readDelayEnv("AI_REPLY_DELAY_MIN_MS", defaultAIReplyDelayMinMs);
   const max = readDelayEnv("AI_REPLY_DELAY_MAX_MS", defaultAIReplyDelayMaxMs);
+  const lower = Math.max(0, Math.min(min, max));
+  const upper = Math.max(lower, Math.max(min, max));
+
+  return Math.round(lower + Math.random() * (upper - lower));
+}
+
+function randomAIVoteDelayMs(): number {
+  const min = readDelayEnv("AI_VOTE_DELAY_MIN_MS", 700);
+  const max = readDelayEnv("AI_VOTE_DELAY_MAX_MS", 1800);
   const lower = Math.max(0, Math.min(min, max));
   const upper = Math.max(lower, Math.max(min, max));
 
@@ -489,4 +565,99 @@ function readDelayEnv(key: string, fallback: number): number {
 
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function ensureDistinctAIReply(
+  content: string,
+  usedTexts: string[],
+  regenerate: () => Promise<string>,
+  context: AILogContext
+): Promise<string> {
+  let candidate = content;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (!usedTexts.some((text) => isSimilarReply(text, candidate))) {
+      if (attempt > 0) {
+        logAIEvent("reply_retry_resolved", { ...context, attempt });
+      }
+      return candidate;
+    }
+    logAIEvent("reply_similar_retry", { ...context, attempt: attempt + 1 });
+    candidate = await regenerate();
+  }
+
+  logAIEvent("reply_retry_exhausted", context);
+  return candidate;
+}
+
+function isSimilarReply(a: string, b: string): boolean {
+  const left = normalizeReply(a);
+  const right = normalizeReply(b);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  if (left.length < 6 || right.length < 6) return false;
+
+  return overlapRatio(left, right) >= 0.78;
+}
+
+function normalizeReply(content: string): string {
+  return content.replace(/[，。！？、,.!?\s"“”‘’]/g, "").trim();
+}
+
+function overlapRatio(a: string, b: string): number {
+  const shorter = a.length <= b.length ? a : b;
+  const longer = a.length > b.length ? a : b;
+  let overlap = 0;
+
+  for (const char of shorter) {
+    if (longer.includes(char)) overlap += 1;
+  }
+
+  return overlap / shorter.length;
+}
+
+interface AILogContext {
+  game: GameSession;
+  player: Player;
+  action: string;
+  delayMs?: number;
+  durationMs?: number;
+  attempt?: number;
+  targetId?: string;
+}
+
+async function measureAIResult<T>(result: Promise<T>, context: AILogContext): Promise<T> {
+  const startedAt = Date.now();
+  logAIEvent("request_start", context);
+  try {
+    const value = await result;
+    logAIEvent("request_done", { ...context, durationMs: Date.now() - startedAt });
+    return value;
+  } catch (error) {
+    logAIEvent("request_error", {
+      ...context,
+      durationMs: Date.now() - startedAt,
+      targetId: error instanceof Error ? error.message : String(error)
+    });
+    throw error;
+  }
+}
+
+function logAIEvent(event: string, context: AILogContext): void {
+  const parts = [
+    `event=${event}`,
+    `game=${context.game.id}`,
+    `mode=${context.game.mode}`,
+    `round=${context.game.round}`,
+    `status=${context.game.status}`,
+    `action=${context.action}`,
+    `player=${context.player.id}`,
+    `name=${context.player.name}`,
+    `role=${context.player.role}`,
+    context.delayMs === undefined ? "" : `delayMs=${context.delayMs}`,
+    context.durationMs === undefined ? "" : `durationMs=${context.durationMs}`,
+    context.attempt === undefined ? "" : `attempt=${context.attempt}`,
+    context.targetId === undefined ? "" : `target=${context.targetId}`
+  ].filter(Boolean);
+
+  console.log(`[AI][${event}] ${parts.join(" ")}`);
 }

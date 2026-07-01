@@ -31,7 +31,6 @@ export class AIOrchestrator {
       () => this.provider.generateSpeech(input),
       [game.civilianWord, game.undercoverWord],
       input.intensity,
-      fallbackSpeech(input.intensity),
       getRecentTextContents(game.speeches, game.round)
     );
   }
@@ -53,7 +52,6 @@ export class AIOrchestrator {
       () => this.provider.generateDiscussion(input),
       [game.civilianWord, game.undercoverWord],
       undefined,
-      "我先保留判断，看看后面谁更矛盾。",
       getRecentTextContents([...game.speeches, ...game.discussions], game.round)
     );
   }
@@ -77,7 +75,7 @@ export class AIOrchestrator {
       return result;
     }
 
-    return candidates[0]?.id ?? "";
+    return pickRandomCandidate(candidates)?.id ?? "";
   }
 
   async generateHumanLikeSpeech(game: GameSession, aiPlayer: Player): Promise<string> {
@@ -91,10 +89,14 @@ export class AIOrchestrator {
     };
 
     return this.withTextRetry(
-      () => this.provider.generateHumanLikeSpeech?.(input) ?? Promise.resolve(fallbackHumanLikeSpeech(input.phase)),
+      () => {
+        if (!this.provider.generateHumanLikeSpeech) {
+          throw new Error("AI provider does not support human-like speech generation.");
+        }
+        return this.provider.generateHumanLikeSpeech(input);
+      },
       [],
       undefined,
-      fallbackHumanLikeSpeech(input.phase),
       getRecentTextContents(game.speeches, game.round)
     );
   }
@@ -103,18 +105,24 @@ export class AIOrchestrator {
     generate: () => Promise<string>,
     forbiddenWords: string[],
     intensity: SpeechIntensity | undefined,
-    fallback: string,
     recentContents: string[]
   ): Promise<string> {
+    let lastContent: string | null = null;
+
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const content = await safeGenerateText(generate);
       if (!content) continue;
+      lastContent = content;
 
       const error = validatePlayerText(content, forbiddenWords, intensity, recentContents);
       if (!error) return content;
     }
 
-    return fallback;
+    if (lastContent) {
+      return lastContent;
+    }
+
+    throw new Error("AI 没有返回可用回复。");
   }
 
   private async safeGenerateVote(input: Parameters<AIProvider["generateVote"]>[0]): Promise<string> {
@@ -131,21 +139,16 @@ function toPublicAlivePlayers(game: GameSession): AIPublicPlayer[] {
   return game.players.filter((player) => player.alive).map(({ id, name, type, alive }) => ({ id, name, type, alive }));
 }
 
+function pickRandomCandidate(candidates: AIPublicPlayer[]): AIPublicPlayer | undefined {
+  if (candidates.length === 0) return undefined;
+  return candidates[Math.floor(Math.random() * candidates.length)];
+}
+
 function getRecentTextContents(items: Array<Speech | Discussion>, round: number): string[] {
   return items
     .filter((item) => item.round >= round - 1)
     .slice(-10)
     .map((item) => item.content);
-}
-
-function fallbackSpeech(intensity: SpeechIntensity): string {
-  if (intensity === "vague") return "我先说保守点，这个挺日常的。";
-  if (intensity === "medium") return "我补一点，它和生活习惯有点关系。";
-  return "我更想看大家前后有没有矛盾。";
-}
-
-function fallbackHumanLikeSpeech(phase: "speaking" | "questioning"): string {
-  return phase === "questioning" ? "我有点怀疑说得太顺的人。" : "我先随便说下，感觉挺看习惯的。";
 }
 
 async function safeGenerateText(generate: () => Promise<string>): Promise<string | null> {

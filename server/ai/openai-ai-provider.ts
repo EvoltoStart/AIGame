@@ -90,8 +90,11 @@ export class OpenAICompatibleProvider implements AIProvider {
   ): Promise<string> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.config.timeoutMs);
+    const startedAt = Date.now();
+    const temperature = options.temperature ?? 0.7;
 
     try {
+      logAIRequestPrompt({ model, url, messages, temperature });
       const response = await fetch(url, {
         method: "POST",
         headers: {
@@ -101,7 +104,7 @@ export class OpenAICompatibleProvider implements AIProvider {
         body: JSON.stringify({
           model,
           messages,
-          temperature: options.temperature ?? 0.7,
+          temperature,
           max_tokens: 512,
           ...(options.responseFormat ? { response_format: options.responseFormat } : {})
         }),
@@ -119,6 +122,7 @@ export class OpenAICompatibleProvider implements AIProvider {
         throw new Error("AI 响应没有可展示内容。");
       }
 
+      logAIResponse({ model, url, content, durationMs: Date.now() - startedAt });
       return content;
     } finally {
       clearTimeout(timeout);
@@ -171,4 +175,31 @@ function buildChatCompletionUrls(baseUrl: string): string[] {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+function logAIRequestPrompt(input: {
+  model: string;
+  url: string;
+  messages: OpenAIChatMessage[];
+  temperature: number;
+}): void {
+  console.log(`[AI][request_prompt] model=${input.model} url=${input.url} temperature=${input.temperature}`);
+  console.log(
+    JSON.stringify({
+      model: input.model,
+      url: input.url,
+      temperature: input.temperature,
+      messages: input.messages
+    }, null, 2)
+  );
+}
+
+function logAIResponse(input: {
+  model: string;
+  url: string;
+  content: string;
+  durationMs: number;
+}): void {
+  console.log(`[AI][response] model=${input.model} url=${input.url} durationMs=${input.durationMs}`);
+  console.log(input.content);
 }
