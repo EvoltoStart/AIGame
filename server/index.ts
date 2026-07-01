@@ -39,7 +39,7 @@ app.use("/api", createGameRouter(gameController, authMiddleware));
 app.use("/api", createRoomRouter(roomController));
 
 // Serve built frontend in production
-const distPath = resolve(dirname(fileURLToPath(import.meta.url)), "../../dist");
+const distPath = resolve(dirname(fileURLToPath(import.meta.url)), "../dist");
 if (existsSync(distPath)) {
   app.use(express.static(distPath));
   app.get(/^\/(?!api\/).*/, (_req, res) => {
