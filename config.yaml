@@ -1,0 +1,8 @@
+cicd:
+  docker_host: "tcp://docker:2375"
+  docker_driver: "overlay2"
+  harbor_address: "172.22.5.114"
+  harbor_project: "who-is-ai"
+  image_repo: "who-is-ai"
+  registry_user: "admin"
+  registry_password: "Harbor12345"
