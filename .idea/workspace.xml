@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="AutoImportSettings">
+    <option name="autoReloadType" value="ALL" />
+  </component>
+  <component name="ChangeListManager">
+    <list default="true" id="88d1764e-54b8-4c57-afcb-0056a4490d31" name="更改" comment="">
+      <change afterPath="$PROJECT_DIR$/.dockerignore" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/CLAUDE.md" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/Dockerfile" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/server/controllers/room.controller.ts" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/server/middleware/auth.middleware.ts" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/server/repositories/memory-room.repository.ts" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/server/repositories/room.repository.ts" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/server/routes/room.routes.ts" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/shared/room-types.ts" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/api/room-api.ts" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/ui/LobbyScreen.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/ui/WaitingRoom.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.env.example" beforeDir="false" afterPath="$PROJECT_DIR$/.env.example" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/server/ai/ai-config.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/ai/ai-config.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/server/ai/ai-orchestrator.service.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/ai/ai-orchestrator.service.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/server/ai/ai-output-validator.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/ai/ai-output-validator.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/server/ai/ai-prompts.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/ai/ai-prompts.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/server/ai/ai-provider.test.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/ai/ai-provider.test.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/server/ai/ai-provider.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/ai/ai-provider.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/server/ai/ai-types.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/ai/ai-types.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/server/ai/mock-ai-provider.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/ai/mock-ai-provider.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/server/ai/openai-ai-provider.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/ai/openai-ai-provider.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/server/controllers/game.controller.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/controllers/game.controller.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/server/domain/game-engine.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/domain/game-engine.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/server/index.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/index.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/server/routes/game.routes.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/routes/game.routes.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/server/serializers/public-game.serializer.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/serializers/public-game.serializer.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/server/services/game.service.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/services/game.service.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/shared/game-types.ts" beforeDir="false" afterPath="$PROJECT_DIR$/shared/game-types.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/api/game-api.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/api/game-api.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/styles.css" beforeDir="false" afterPath="$PROJECT_DIR$/src/styles.css" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/types/game.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/types/game.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/ui/App.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/ui/App.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/vite.config.ts" beforeDir="false" afterPath="$PROJECT_DIR$/vite.config.ts" afterDir="false" />
+    </list>
+    <option name="SHOW_DIALOG" value="false" />
+    <option name="HIGHLIGHT_CONFLICTS" value="true" />
+    <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
+    <option name="LAST_RESOLUTION" value="IGNORE" />
+  </component>
+  <component name="GOROOT" url="file://D:/GoLang/library/pkg/mod/golang.org/toolchain@v0.0.1-go1.25.9.windows-amd64" />
+  <component name="Git.Settings">
+    <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
+  </component>
+  <component name="GitHubPullRequestSearchHistory">{
+  &quot;lastFilter&quot;: {
+    &quot;state&quot;: &quot;OPEN&quot;,
+    &quot;assignee&quot;: &quot;EvoltoStart&quot;
+  }
+}</component>
+  <component name="GithubPullRequestsUISettings">{
+  &quot;selectedUrlAndAccountId&quot;: {
+    &quot;url&quot;: &quot;https://github.com/EvoltoStart/AIGame.git&quot;,
+    &quot;accountId&quot;: &quot;aae8af04-916b-4119-ba1a-61e89a565b18&quot;
+  }
+}</component>
+  <component name="ProjectColorInfo">{
+  &quot;associatedIndex&quot;: 7
+}</component>
+  <component name="ProjectId" id="3FZ7HxuVku46Gm4cbK6UdmzLyMc" />
+  <component name="ProjectViewState">
+    <option name="hideEmptyMiddlePackages" value="true" />
+    <option name="showLibraryContents" value="true" />
+  </component>
+  <component name="PropertiesComponent"><![CDATA[{
+  "keyToString": {
+    "ModuleVcsDetector.initialDetectionPerformed": "true",
+    "RunOnceActivity.GoLinterPluginOnboardingV2": "true",
+    "RunOnceActivity.GoLinterPluginStorageMigration": "true",
+    "RunOnceActivity.ShowReadmeOnStart": "true",
+    "RunOnceActivity.TerminalTabsStorage.copyFrom.TerminalArrangementManager.252": "true",
+    "RunOnceActivity.git.unshallow": "true",
+    "RunOnceActivity.go.formatter.settings.were.checked": "true",
+    "RunOnceActivity.go.modules.go.list.on.any.changes.was.set": "true",
+    "RunOnceActivity.typescript.service.memoryLimit.init": "true",
+    "git-widget-placeholder": "main",
+    "go.sdk.automatically.set": "true",
+    "last_opened_file_path": "C:/Users/21712/Desktop/xxx/chat",
+    "nodejs_package_manager_path": "npm",
+    "ts.external.directory.path": "C:\\Users\\21712\\Desktop\\xxx\\chat\\node_modules\\typescript\\lib"
+  }
+}]]></component>
+  <component name="SharedIndexes">
+    <attachedChunks>
+      <set>
+        <option value="bundled-gosdk-72a9cf600ed8-448e06e64ec5-org.jetbrains.plugins.go.sharedIndexes.bundled-GO-253.28294.337" />
+        <option value="bundled-js-predefined-d6986cc7102b-c7e53b3be11b-JavaScript-GO-253.28294.337" />
+      </set>
+    </attachedChunks>
+  </component>
+  <component name="TaskManager">
+    <task active="true" id="Default" summary="默认任务">
+      <changelist id="88d1764e-54b8-4c57-afcb-0056a4490d31" name="更改" comment="" />
+      <created>1782270653463</created>
+      <option name="number" value="Default" />
+      <option name="presentableId" value="Default" />
+      <updated>1782270653463</updated>
+    </task>
+    <servers />
+  </component>
+  <component name="TypeScriptGeneratedFilesManager">
+    <option name="version" value="3" />
+  </component>
+</project>

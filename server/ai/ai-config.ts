@@ -10,7 +10,7 @@ export interface OpenAIModelConfig {
   timeoutMs: number;
 }
 
-const defaultModel = "gpt-4o-mini";
+const defaultModel = "Doubao Seed Character";
 
 export function loadAIConfig(env: NodeJS.ProcessEnv = process.env): OpenAIModelConfig {
   const provider = normalizeProvider(env.AI_PROVIDER);
@@ -23,7 +23,7 @@ export function loadAIConfig(env: NodeJS.ProcessEnv = process.env): OpenAIModelC
     speechModel: readEnv(env.OPENAI_SPEECH_MODEL, model),
     discussionModel: readEnv(env.OPENAI_DISCUSSION_MODEL, model),
     voteModel: readEnv(env.OPENAI_VOTE_MODEL, model),
-    timeoutMs: readPositiveNumber(env.AI_TIMEOUT_MS, 12000)
+    timeoutMs: readPositiveNumber(env.AI_TIMEOUT_MS, 30000)
   };
 }
 

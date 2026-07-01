@@ -39,10 +39,19 @@ export class OpenAICompatibleProvider implements AIProvider {
     });
   }
 
+  async generateTopic(): Promise<string> {
+    return this.createChatCompletion(this.config.speechModel, [
+      {
+        role: "system",
+        content: "你是一个聚会游戏的话题生成器。生成一个适合朋友聊天的话题，要开放、有趣、能让人聊起来。只输出话题本身（一行中文，15-30字），不要解释、不要引号、不要编号。例如：如果周末只剩半天你会怎么安排。不要重复之前生成过的。"
+      },
+      { role: "user", content: "给我一个新鲜的聚会聊天话题。" }
+    ], { temperature: 1.0 });
+  }
+
   async generateVote(input: AIVoteInput): Promise<string> {
     const content = await this.createChatCompletion(this.config.voteModel, buildVoteMessages(input), {
-      responseFormat: { type: "json_object" },
-      temperature: 0.2
+      temperature: 0.1
     });
     return parseVoteTargetId(content);
   }
@@ -53,20 +62,24 @@ export class OpenAICompatibleProvider implements AIProvider {
     options: { responseFormat?: { type: "json_object" }; temperature?: number } = {}
   ): Promise<string> {
     const urls = buildChatCompletionUrls(this.config.baseUrl);
-    let lastError: Error | null = null;
+    const errors: string[] = [];
+    console.log(`[AI] 调用模型: ${model}, 尝试 URL: ${urls.join(", ")}`);
 
     for (const url of urls) {
       try {
+        console.log(`[AI] 请求: ${url}`);
         return await this.requestChatCompletion(url, model, messages, options);
       } catch (error) {
-        lastError = error instanceof Error ? error : new Error(String(error));
-        if (!lastError.message.includes("HTTP 404")) {
-          throw lastError;
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`[AI] 失败: ${url} — ${message}`);
+        errors.push(message);
+        if (!message.includes("HTTP 404")) {
+          throw new Error(message);
         }
       }
     }
 
-    throw lastError ?? new Error("AI 接口请求失败。");
+    throw new Error(`所有 API 端点均失败: ${errors.join("；")}`);
   }
 
   private async requestChatCompletion(
@@ -90,15 +103,14 @@ export class OpenAICompatibleProvider implements AIProvider {
           messages,
           temperature: options.temperature ?? 0.7,
           max_tokens: 512,
-          chat_template_kwargs: { enable_thinking: false },
-          response_format: options.responseFormat
+          ...(options.responseFormat ? { response_format: options.responseFormat } : {})
         }),
         signal: controller.signal
       });
 
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(readOpenAIError(payload, response.status));
+        throw new Error(readOpenAIError(payload, response.status, url, model));
       }
 
       const data = payload as ChatCompletionResponse;
@@ -130,15 +142,21 @@ export function parseVoteTargetId(content: string): string {
   return idMatch?.[0] ?? trimmed;
 }
 
-function readOpenAIError(payload: unknown, status: number): string {
+function readOpenAIError(payload: unknown, status: number, url: string, model: string): string {
+  const prefix = `AI 接口请求失败：HTTP ${status}，url=${url}，model=${model}`;
   if (isRecord(payload)) {
     const error = payload.error;
     if (isRecord(error) && typeof error.message === "string") {
-      return `AI 接口请求失败：${error.message}`;
+      return `${prefix}，message=${error.message}`;
+    }
+
+    const message = payload.message;
+    if (typeof message === "string") {
+      return `${prefix}，message=${message}`;
     }
   }
 
-  return `AI 接口请求失败：HTTP ${status}。`;
+  return `${prefix}。`;
 }
 
 function buildChatCompletionUrls(baseUrl: string): string[] {
@@ -148,7 +166,7 @@ function buildChatCompletionUrls(baseUrl: string): string[] {
     return [primary];
   }
 
-  return [primary, `${normalized}/v1/chat/completions`];
+  return [`${normalized}/v1/chat/completions`, primary];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

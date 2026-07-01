@@ -7,12 +7,17 @@ export class GameController {
   constructor(private readonly gameService: GameService) {}
 
   create = async (request: Request, response: Response) => {
-    const game = await this.gameService.createGame(parseGameMode(request.body.mode));
+    const mode = parseGameMode(request.body.mode);
+    const roomCode = String(request.body.roomCode ?? "").trim() || undefined;
+    const playerId = String(request.body.playerId ?? "").trim() || undefined;
+    const game = await this.gameService.createGame(mode, roomCode, playerId);
     response.json(game);
   };
 
   get = async (request: Request, response: Response) => {
-    const game = await this.gameService.getGame(paramToString(request.params.gameId));
+    const requestPlayerId = String(request.query.playerId ?? request.headers["x-player-id"] ?? "").trim();
+    const requestingId = request.requestingPlayerId ?? (requestPlayerId || undefined);
+    const game = await this.gameService.getGame(paramToString(request.params.gameId), requestingId);
     response.json(game);
   };
 
@@ -20,7 +25,8 @@ export class GameController {
     const game = await this.gameService.submitSpeech(
       paramToString(request.params.gameId),
       String(request.body.playerId ?? ""),
-      String(request.body.content ?? "")
+      String(request.body.content ?? ""),
+      request.requestingPlayerId
     );
     response.json(game);
   };
@@ -29,7 +35,8 @@ export class GameController {
     const game = await this.gameService.submitDiscussion(
       paramToString(request.params.gameId),
       String(request.body.playerId ?? ""),
-      String(request.body.content ?? "")
+      String(request.body.content ?? ""),
+      request.requestingPlayerId
     );
     response.json(game);
   };
@@ -38,7 +45,16 @@ export class GameController {
     const game = await this.gameService.submitVote(
       paramToString(request.params.gameId),
       String(request.body.voterId ?? ""),
-      String(request.body.targetId ?? "")
+      String(request.body.targetId ?? ""),
+      request.requestingPlayerId
+    );
+    response.json(game);
+  };
+
+  start = async (request: Request, response: Response) => {
+    const game = await this.gameService.startGame(
+      paramToString(request.params.gameId),
+      String(request.body.playerId ?? request.requestingPlayerId ?? "")
     );
     response.json(game);
   };

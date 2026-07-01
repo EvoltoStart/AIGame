@@ -62,19 +62,19 @@ http://localhost:8787
 
 ```text
 AI_PROVIDER=openai
-OPENAI_API_KEY=你的 API Key
-OPENAI_BASE_URL=https://api.liandanxia.io
-OPENAI_MODEL=Qwen3.5 35B A3B
-AI_TIMEOUT_MS=20000
+OPENAI_API_KEY=你的火山引擎 API Key
+OPENAI_BASE_URL=https://ark.cn-beijing.volces.com/api/v3
+OPENAI_MODEL=doubao-seed-1-6-character-250515
+AI_TIMEOUT_MS=30000
 ```
 
 也可以在启动前用 PowerShell 配置环境变量：
 
 ```powershell
 $env:AI_PROVIDER="openai"
-$env:OPENAI_API_KEY="你的 API Key"
-$env:OPENAI_BASE_URL="https://api.liandanxia.io"
-$env:OPENAI_MODEL="Qwen3.5 35B A3B"
+$env:OPENAI_API_KEY="你的火山引擎 API Key"
+$env:OPENAI_BASE_URL="https://ark.cn-beijing.volces.com/api/v3"
+$env:OPENAI_MODEL="doubao-seed-1-6-character-250515"
 npm run dev
 ```
 
@@ -82,20 +82,16 @@ npm run dev
 
 ```powershell
 $env:AI_PROVIDER="openai"
-$env:OPENAI_API_KEY="你的 API Key"
-$env:OPENAI_BASE_URL="https://api.liandanxia.io"
-$env:OPENAI_SPEECH_MODEL="Qwen3.5 35B A3B"
-$env:OPENAI_DISCUSSION_MODEL="Qwen3.5 35B A3B"
-$env:OPENAI_VOTE_MODEL="Qwen3.5 35B A3B"
-$env:AI_TIMEOUT_MS="20000"
+$env:OPENAI_API_KEY="你的火山引擎 API Key"
+$env:OPENAI_BASE_URL="https://ark.cn-beijing.volces.com/api/v3"
+$env:OPENAI_SPEECH_MODEL="doubao-seed-1-6-character-250515"
+$env:OPENAI_DISCUSSION_MODEL="doubao-seed-1-6-character-250515"
+$env:OPENAI_VOTE_MODEL="doubao-seed-1-6-character-250515"
+$env:AI_TIMEOUT_MS="30000"
 npm run dev
 ```
 
-如果使用 OpenAI-compatible 服务或代理，可以配置：
-
-```powershell
-$env:OPENAI_BASE_URL="https://api.liandanxia.io"
-```
+如果使用其他 OpenAI-compatible 服务或代理，修改 `OPENAI_BASE_URL` 即可。
 
 核心接入文件：
 

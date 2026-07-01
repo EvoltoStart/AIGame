@@ -225,6 +225,175 @@ h1 {
   line-height: 1.75;
 }
 
+/* Room / Lobby */
+.room-actions {
+  display: grid;
+  gap: 14px;
+}
+
+.room-input {
+  width: 100%;
+  min-height: 52px;
+  border: 3px solid rgba(91, 231, 255, 0.32);
+  border-radius: 0;
+  padding: 0 14px;
+  outline: none;
+  background: #130f25;
+  color: var(--paper);
+  font: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.room-input:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 3px rgba(91, 231, 255, 0.16);
+}
+
+.room-code-input {
+  text-align: center;
+  font-size: 36px;
+  letter-spacing: 18px;
+}
+
+.human-count-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.human-count-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.count-input {
+  width: 56px;
+  height: 34px;
+  border: 2px solid rgba(255, 255, 255, 0.12);
+  border-radius: 0;
+  padding: 0 6px;
+  background: transparent;
+  color: var(--paper);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+  outline: none;
+  transition: border-color 120ms;
+}
+
+.count-input:focus {
+  border-color: var(--cyan);
+}
+
+.count-input::-webkit-inner-spin-button,
+.count-input::-webkit-outer-spin-button {
+  opacity: 1;
+}
+
+.room-buttons {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.room-error {
+  margin: 0;
+  color: #ff4f5d;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+/* Waiting Room */
+.waiting-panel {
+  min-height: 560px;
+}
+
+.room-display {
+  display: grid;
+  gap: 8px;
+}
+
+.room-code-label {
+  color: var(--cyan);
+  font-size: 12px;
+  font-weight: 950;
+}
+
+.room-code-big {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.room-code-big strong {
+  font-size: 52px;
+  letter-spacing: 12px;
+  color: var(--coin);
+  text-shadow: 0 0 18px rgba(255, 230, 109, 0.28);
+}
+
+.player-list {
+  display: grid;
+  gap: 6px;
+  min-height: 80px;
+  border: 2px solid rgba(91, 231, 255, 0.18);
+  padding: 10px;
+  background: rgba(16, 12, 34, 0.62);
+}
+
+.player-list-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  color: var(--cyan);
+  font-size: 13px;
+  font-weight: 950;
+}
+
+.player-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 34px;
+  padding: 0 8px;
+  background: rgba(91, 231, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--paper);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.player-list-item.is-host {
+  border-color: var(--coin);
+}
+
+.player-list-item.empty-slot {
+  color: var(--muted);
+  font-style: italic;
+  justify-content: center;
+}
+
+.host-badge {
+  color: var(--coin);
+  font-size: 12px;
+  font-weight: 950;
+}
+
+.waiting-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 15px;
+}
+
 .primary-button,
 .ghost-button {
   display: inline-flex;
@@ -248,6 +417,24 @@ h1 {
 
 .primary-button:hover:not(:disabled) {
   filter: brightness(1.08);
+  transform: translate(-1px, -1px);
+  box-shadow: 6px 6px 0 var(--pink);
+}
+
+.primary-button:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 var(--pink);
+  transition: transform 60ms ease, box-shadow 60ms ease;
+}
+
+.primary-button,
+.ghost-button {
+  transition: transform 120ms ease, box-shadow 120ms ease, filter 120ms ease;
+}
+
+.ghost-button:hover:not(:disabled) {
+  border-color: var(--cyan);
+  background: rgba(91, 231, 255, 0.1);
 }
 
 .primary-button:focus-visible,
@@ -322,6 +509,15 @@ h1 {
   overflow: hidden;
 }
 
+.table-layout {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(70%, 640px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+}
+
 .table-aura {
   position: absolute;
   left: 50%;
@@ -340,7 +536,7 @@ h1 {
   top: 50%;
   display: grid;
   place-items: center;
-  width: min(48%, 470px);
+  width: 65%;
   aspect-ratio: 1;
   transform: translate(-50%, -50%);
   border: 6px solid var(--cyan);
@@ -373,6 +569,16 @@ h1 {
   animation: table-sweep 5.2s steps(24) infinite;
 }
 
+/* Pulsing inner ring */
+.round-table::before {
+  position: absolute;
+  inset: 20%;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 230, 109, 0.14);
+  content: "";
+  animation: ring-pulse 3s ease-in-out infinite;
+}
+
 .table-ring {
   position: absolute;
   inset: 15%;
@@ -392,6 +598,7 @@ h1 {
   color: var(--coin);
   font-size: 13px;
   font-weight: 950;
+  animation: status-flicker 6s steps(1) infinite;
 }
 
 .table-status strong {
@@ -399,6 +606,7 @@ h1 {
   color: var(--paper);
   font-size: 24px;
   line-height: 1.15;
+  text-shadow: 0 0 12px rgba(91, 231, 255, 0.4);
 }
 
 .player-seat {
@@ -428,30 +636,50 @@ button.player-seat:hover .avatar-frame {
 
 .player-seat.is-speaking .avatar-frame {
   animation: speaker-pop 760ms steps(2, end) infinite;
-  box-shadow: 6px 6px 0 #0a0613, 0 0 0 4px color-mix(in srgb, var(--accent) 42%, transparent);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent) 80%, transparent),
+    0 0 20px var(--accent),
+    0 0 60px color-mix(in srgb, var(--accent) 50%, transparent),
+    6px 6px 0 #0a0613;
 }
 
-.seat-0 {
+.player-seat.is-speaking::before {
+  position: absolute;
+  top: 50%;
   left: 50%;
-  bottom: 5%;
-  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  transform: translate(-50%, -50%);
+  content: "";
+  box-shadow: 0 0 40px 20px var(--accent);
+  animation: turn-glow 1.4s ease-in-out infinite;
 }
 
-.seat-1 {
-  left: 8%;
-  top: 28%;
+/* "Your turn" indicator dot */
+.player-seat.is-you .avatar-frame {
+  box-shadow:
+    0 0 0 4px var(--lime),
+    0 0 30px var(--lime),
+    6px 6px 0 #0a0613;
 }
 
-.seat-2 {
-  left: 50%;
-  top: 6%;
-  transform: translateX(-50%);
+.player-seat.is-you .avatar-frame::after {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--lime);
+  box-shadow: 0 0 10px var(--lime);
+  content: "▶";
+  color: var(--ink);
+  font-size: 10px;
+  display: grid;
+  place-items: center;
+  animation: you-dot 1.8s steps(2, end) infinite;
 }
 
-.seat-3 {
-  right: 8%;
-  top: 28%;
-}
 
 .avatar-frame {
   position: relative;
@@ -466,6 +694,11 @@ button.player-seat:hover .avatar-frame {
     #211843;
   box-shadow: 6px 6px 0 #0a0613;
   transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.avatar-dicebear {
+  background: transparent !important;
+  border-color: var(--accent);
 }
 
 .avatar-frame.is-out {
@@ -591,6 +824,9 @@ button.player-seat:hover .avatar-frame {
 .speech-bubble {
   position: absolute;
   z-index: 4;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
   width: min(190px, 54vw);
   min-height: 58px;
   border: 1px solid color-mix(in srgb, var(--accent) 46%, transparent);
@@ -599,28 +835,10 @@ button.player-seat:hover .avatar-frame {
   background: rgba(42, 33, 67, 0.96);
   box-shadow: 0 14px 26px rgba(0, 0, 0, 0.26);
   pointer-events: none;
+  white-space: normal;
   animation: bubble-in 180ms steps(2, end);
 }
 
-.seat-1 .speech-bubble {
-  left: calc(50% - 22px);
-  top: -18px;
-}
-
-.seat-3 .speech-bubble {
-  right: calc(50% + 10px);
-  top: -18px;
-}
-
-.seat-0 .speech-bubble {
-  left: calc(50% + 26px);
-  top: -20px;
-}
-
-.seat-2 .speech-bubble {
-  right: calc(50% + 26px);
-  top: -20px;
-}
 
 .vote-overhead {
   display: inline-flex;
@@ -636,10 +854,22 @@ button.player-seat:hover .avatar-frame {
   font-weight: 950;
   transform: translateY(-4px);
   animation: vote-blink 920ms steps(2, end) infinite;
+  cursor: pointer;
+  transition: transform 100ms ease;
+}
+
+.vote-overhead:hover {
+  transform: translateY(-6px) scale(1.05);
+}
+
+.vote-overhead:active {
+  transform: translateY(-2px) scale(0.95);
 }
 
 .vote-overhead.selected {
   background: var(--coin);
+  animation: vote-confirm 360ms steps(2, end) 1;
+  box-shadow: 0 0 20px var(--coin);
 }
 
 .speech-bubble span {
@@ -774,9 +1004,44 @@ button.player-seat:hover .avatar-frame {
 
 .action-panel label {
   grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   color: var(--paper);
   font-size: 13px;
   font-weight: 950;
+}
+
+.turn-timer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  height: 32px;
+  border: 2px solid rgba(91, 231, 255, 0.5);
+  border-radius: 0;
+  padding: 0 10px;
+  background: rgba(16, 12, 34, 0.8);
+  color: var(--cyan);
+  font-size: 16px;
+  font-weight: 950;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 200ms, color 200ms, background 200ms;
+}
+
+.turn-timer.urgent {
+  border-color: #ff4f5d;
+  color: #ff4f5d;
+  background: rgba(255, 79, 93, 0.1);
+  animation: timer-urgent 500ms steps(2, end) infinite;
+}
+
+@keyframes timer-urgent {
+  50% { opacity: 0.6; transform: scale(1.04); }
+}
+
+.vote-title .turn-timer {
+  margin-left: auto;
 }
 
 .action-panel textarea {
@@ -795,7 +1060,33 @@ button.player-seat:hover .avatar-frame {
 
 .action-panel textarea:focus {
   border-color: var(--cyan);
-  box-shadow: 0 0 0 3px rgba(91, 231, 255, 0.16);
+  box-shadow: 0 0 0 3px rgba(91, 231, 255, 0.16), 0 0 40px rgba(91, 231, 255, 0.08);
+}
+
+.input-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.char-count {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.char-count.near-limit {
+  color: var(--coin);
+}
+
+.char-count.at-limit {
+  color: #ff4f5d;
+  animation: char-pulse 400ms steps(2, end) infinite;
+}
+
+@keyframes char-pulse {
+  50% { opacity: 0.5; }
 }
 
 .vote-hint {
@@ -850,6 +1141,17 @@ button.player-seat:hover .avatar-frame {
   color: var(--muted);
 }
 
+.timeline-round-sep {
+  padding: 8px 0 4px;
+  text-align: center;
+  color: var(--cyan);
+  font-size: 11px;
+  font-weight: 950;
+  letter-spacing: 2px;
+  border-bottom: 1px solid rgba(91, 231, 255, 0.18);
+  margin-bottom: 4px;
+}
+
 .timeline-message {
   min-height: 86px;
   border: 2px solid rgba(255, 255, 255, 0.12);
@@ -890,6 +1192,7 @@ button.player-seat:hover .avatar-frame {
   display: grid;
   gap: 12px;
   padding: 10px;
+  animation: result-reveal 420ms ease-out;
 }
 
 .result-heading {
@@ -900,11 +1203,13 @@ button.player-seat:hover .avatar-frame {
 
 .result-heading svg {
   color: var(--coin);
+  animation: crown-drop 600ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 .result-heading h2 {
   margin: 2px 0 0;
   font-size: 22px;
+  text-shadow: 0 0 20px var(--coin);
 }
 
 .reveal-grid {
@@ -921,6 +1226,17 @@ button.player-seat:hover .avatar-frame {
   border-radius: 0;
   padding: 11px;
   background: var(--panel-2);
+  transition: border-color 300ms ease, box-shadow 300ms ease;
+}
+
+.reveal-card:hover {
+  border-color: var(--cyan);
+  box-shadow: 0 0 16px rgba(91, 231, 255, 0.2);
+}
+
+.reveal-card.is-ai {
+  border-color: var(--pink);
+  box-shadow: 0 0 24px rgba(255, 102, 196, 0.3);
 }
 
 .reveal-card span {
@@ -1011,6 +1327,66 @@ button.player-seat:hover .avatar-frame {
 @keyframes vote-blink {
   50% {
     filter: brightness(1.22);
+  }
+}
+
+@keyframes vote-confirm {
+  0%, 100% {
+    transform: translateY(-4px) scale(1);
+  }
+  50% {
+    transform: translateY(-8px) scale(1.15);
+  }
+}
+
+@keyframes ring-pulse {
+  0%, 100% {
+    opacity: 0.3;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.8;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes status-flicker {
+  0%, 93%, 95%, 100% { opacity: 1; }
+  94% { opacity: 0.3; }
+}
+
+@keyframes turn-glow {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
+}
+
+@keyframes you-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.8); }
+}
+
+@keyframes result-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes crown-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-40px) scale(0.3);
+  }
+  60% {
+    transform: translateY(4px) scale(1.1);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
 }
 
@@ -1111,24 +1487,6 @@ button.player-seat:hover .avatar-frame {
 
   .player-seat {
     width: 132px;
-  }
-
-  .seat-0 {
-    bottom: 1%;
-  }
-
-  .seat-1 {
-    left: 1%;
-    top: 37%;
-  }
-
-  .seat-2 {
-    top: 4%;
-  }
-
-  .seat-3 {
-    right: 1%;
-    top: 37%;
   }
 
   .avatar-frame {

@@ -29,11 +29,18 @@ const specificUndercoverLines = [
   "我觉得现在应该看谁一直不愿意给有效信息。"
 ];
 
-const humanLikeLines = [
-  "我先随便说下，刚才有点走神了。",
-  "我觉得这个问题还挺看个人习惯的。",
-  "我先不装懂，感觉大家说得都差不多。",
-  "我有点怀疑说得太稳的人，正常人哪有这么顺。"
+const firstRoundHumanLikeLines = [
+  "我一般会先看当时心情吧。",
+  "这个问题我还真有点纠结。",
+  "我平时其实挺随意的。",
+  "我会先按自己的习惯来。"
+];
+
+const questioningHumanLikeLines = [
+  "我有点怀疑刚才说得太稳的人。",
+  "我觉得前后有点不太一致。",
+  "我先不急着定，想再看一眼。",
+  "刚才那句听着有点像套话。"
 ];
 
 export class MockAIProvider implements AIProvider {
@@ -60,7 +67,13 @@ export class MockAIProvider implements AIProvider {
   }
 
   async generateHumanLikeSpeech(input: AIHumanLikeSpeechInput): Promise<string> {
-    return pickLine(humanLikeLines, input.selfPlayerId, input.speechHistory.length + 1);
+    const lines = input.phase === "questioning" ? questioningHumanLikeLines : firstRoundHumanLikeLines;
+    return pickLine(lines, input.selfPlayerId, input.speechHistory.length + 1);
+  }
+
+  async generateTopic(): Promise<string> {
+    const pool = ["周末只剩半天怎么安排？", "你最常用的 App 是什么？", "你算社恐还是社牛？"];
+    return pool[Math.floor(Math.random() * pool.length)];
   }
 }
 

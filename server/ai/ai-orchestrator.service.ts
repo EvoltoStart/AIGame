@@ -7,6 +7,13 @@ import type { AIProvider } from "./ai-provider";
 export class AIOrchestrator {
   constructor(private readonly provider: AIProvider) {}
 
+  async generateTopic(): Promise<string> {
+    if (!this.provider.generateTopic) {
+      return "如果周末只剩半天，你会怎么安排？";
+    }
+    return this.provider.generateTopic();
+  }
+
   async generateSpeech(game: GameSession, aiPlayer: Player): Promise<string> {
     const input = {
       role: aiPlayer.role,
@@ -46,7 +53,7 @@ export class AIOrchestrator {
       () => this.provider.generateDiscussion(input),
       [game.civilianWord, game.undercoverWord],
       undefined,
-      "我先保留判断，看看投票会不会暴露更多信息。",
+      "我先保留判断，看看后面谁更矛盾。",
       getRecentTextContents([...game.speeches, ...game.discussions], game.round)
     );
   }
@@ -76,16 +83,18 @@ export class AIOrchestrator {
   async generateHumanLikeSpeech(game: GameSession, aiPlayer: Player): Promise<string> {
     const input = {
       selfPlayerId: aiPlayer.id,
+      topic: game.topic,
+      phase: game.status === "questioning" ? "questioning" as const : "speaking" as const,
       alivePlayers: toPublicAlivePlayers(game),
       speechHistory: game.speeches,
       voteHistory: game.votes
     };
 
     return this.withTextRetry(
-      () => this.provider.generateHumanLikeSpeech?.(input) ?? Promise.resolve("我先想想，感觉大家都挺像真人的。"),
+      () => this.provider.generateHumanLikeSpeech?.(input) ?? Promise.resolve(fallbackHumanLikeSpeech(input.phase)),
       [],
       undefined,
-      "我先想想，感觉大家都挺像真人的。",
+      fallbackHumanLikeSpeech(input.phase),
       getRecentTextContents(game.speeches, game.round)
     );
   }
@@ -133,6 +142,10 @@ function fallbackSpeech(intensity: SpeechIntensity): string {
   if (intensity === "vague") return "我先说保守点，这个挺日常的。";
   if (intensity === "medium") return "我补一点，它和生活习惯有点关系。";
   return "我更想看大家前后有没有矛盾。";
+}
+
+function fallbackHumanLikeSpeech(phase: "speaking" | "questioning"): string {
+  return phase === "questioning" ? "我有点怀疑说得太顺的人。" : "我先随便说下，感觉挺看习惯的。";
 }
 
 async function safeGenerateText(generate: () => Promise<string>): Promise<string | null> {

@@ -51,6 +51,8 @@ export interface AIVoteInput {
 
 export interface AIHumanLikeSpeechInput {
   selfPlayerId: string;
+  topic?: string;
+  phase: "speaking" | "questioning";
   alivePlayers: AIPublicPlayer[];
   speechHistory: Speech[];
   voteHistory: Vote[];

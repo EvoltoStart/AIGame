@@ -20,8 +20,45 @@ export class GameRuleError extends Error {
   }
 }
 
+const whoIsAITopics = [
+  // 生活日常
+  "如果周末只剩半天，你会怎么安排？",
+  "点外卖时你最先看什么？",
+  "你最近一次熬夜大概是因为什么？",
+  "买一件新东西前，你会先看评价还是直接下单？",
+  "你平时更像计划型的人，还是临场发挥型的人？",
+  "如果临时被朋友放鸽子，你通常会怎么反应？",
+  "手机里哪个 App 你用得最多？为什么？",
+  "你觉得自己算社恐还是社牛？举个例子。",
+  "心情不好的时候，做什么最能让你缓过来？",
+  "说一个你最近养成的好习惯或者戒掉的坏习惯。",
+  // 观点讨论
+  "你觉得一个人像不像 AI，最容易暴露在哪里？",
+  "如果要推荐一部最近看过的东西，你会怎么介绍？",
+  "线上聊天和线下见面，你更喜欢哪种？为什么？",
+  "你觉得 AI 写的东西和人写的，最大的区别是什么？",
+  "你相信一见钟情还是日久生情？",
+  "如果有个按钮按下去就能知道别人对你的真实看法，你会按吗？",
+  "什么样的人会让你第一眼就觉得靠谱？",
+  "你觉得自己更偏向感性还是理性？举一个最近的例子。",
+  "钱和自由时间只能选一个，你选哪个？",
+  "你赞同「选择比努力重要」还是「努力比选择重要」？",
+  // 趣味脑洞
+  "如果能瞬间学会一个技能，你会选什么？",
+  "假如你有一台时光机，但只能往前或往后选一个方向，你选哪个？",
+  "如果明天醒来你变成了一只猫，但是保留人的意识，你第一件事干什么？",
+  "给你一千万，但是未来十年每天只睡四小时，干不干？",
+  "如果你能跟任何一个人（活着的或已故的）吃一顿饭，你选谁？",
+  "你最想拥有哪个超能力？隐形、读心、飞行还是瞬移？",
+  "假如你知道今天是你在地球上的最后一天，你会怎么过？",
+  "给你一个机会回到过去改变一件事，但不能改变会影响历史的大事，你改什么？",
+];
+
 export function createGameSession(mode: GameMode = "undercover"): GameSession {
-  return mode === "who_is_ai" ? createWhoIsAISession() : createUndercoverSession();
+  if (mode === "who_is_ai") {
+    throw new GameRuleError("谁是 AI 模式需要通过房间创建。");
+  }
+  return createUndercoverSession();
 }
 
 function createUndercoverSession(): GameSession {
@@ -50,23 +87,22 @@ function createUndercoverSession(): GameSession {
   };
 }
 
-function createWhoIsAISession(): GameSession {
+export function createWhoIsAISession(players: Player[]): GameSession {
   const now = new Date().toISOString();
-  const players = createWhoIsAIPlayers();
-  const aiPlayer = pickRandom(players);
-  aiPlayer.type = "ai";
+  if (players.length < 2 || players.length > 16) {
+    throw new GameRuleError(`谁是 AI 模式需要 2-16 名玩家，当前 ${players.length}。`);
+  }
 
   return {
     id: createId("game"),
     mode: "who_is_ai",
-    status: "speaking",
+    status: "preparing",
     round: 1,
     players,
     civilianWord: "找出 AI",
     undercoverWord: "AI 伪装者",
+    topic: pickRandom(whoIsAITopics),
     undercoverPlayerId: "",
-    aiPlayerId: aiPlayer.id,
-    currentTurnPlayerId: players.find((p) => p.type === "human")?.id ?? players[0].id,
     speeches: [],
     discussions: [],
     votes: [],
@@ -75,6 +111,46 @@ function createWhoIsAISession(): GameSession {
     createdAt: now,
     updatedAt: now
   };
+}
+
+export function startWhoIsAIGame(game: GameSession): void {
+  if (game.mode !== "who_is_ai" || game.status !== "preparing") {
+    throw new GameRuleError("游戏不处于准备状态。");
+  }
+
+  // Find all AI placeholder slots and mark them
+  const aiPlayers = game.players.filter(p => p.id.includes("_ai"));
+  if (aiPlayers.length === 0) {
+    throw new GameRuleError("谁是 AI 模式缺少隐藏 AI 玩家。");
+  }
+
+  aiPlayers.forEach((ai) => { ai.type = "ai"; });
+  game.aiPlayerId = aiPlayers[0].id;
+
+  // Randomize turn order
+  shuffleArray(game.players);
+
+  // Save original names for result display, then anonymize
+  game.displayNames = {};
+  const namePool = [
+    "小林", "阿北", "橘子", "晨晨", "小周", "阿言", "木木", "小野", "阿南", "豆豆",
+    "叶子", "大刘", "阿星", "小鱼", "老K", "卷毛", "阿白", "胖虎", "米米", "小七",
+    "皮皮", "安安", "小野猫", "三石", "阿花", "黑子", "小太阳", "蓝蓝", "长风", "丸子",
+    "果果", "七月", "番茄", "闪电", "泡泡", "小北", "海湾", "雪糕", "麦子", "小满",
+    "石头", "西瓜", "咖啡", "浪花", "月亮", "打工人", "奶茶", "可乐", "汤圆", "布丁",
+    "橙子", "蜜桃", "葡萄", "荔枝", "芒果", "青柠", "山竹", "龙眼", "榴莲", "椰子"
+  ];
+  // Shuffle name pool so each game gets different name assignments
+  shuffleArray(namePool);
+  game.players.forEach((player, index) => {
+    game.displayNames![player.id] = player.name;
+    player.name = namePool[index] ?? `${index + 1}号`;
+  });
+
+  game.status = "speaking";
+  game.round = 1;
+  game.currentTurnPlayerId = game.players[0].id;
+  touch(game);
 }
 
 export function createUndercoverPlayers(): Player[] {
@@ -86,17 +162,11 @@ export function createUndercoverPlayers(): Player[] {
   ];
 }
 
-export function createWhoIsAIPlayers(): Player[] {
-  return [
-    createPlayer("p1", "玩家 1", "human"),
-    createPlayer("p2", "玩家 2", "human"),
-    createPlayer("p3", "玩家 3", "human"),
-    createPlayer("p4", "玩家 4", "human")
-  ];
-}
-
 export function addSpeech(game: GameSession, playerId: string, content: string): Speech {
-  if (game.status !== "speaking") {
+  if (game.status === "preparing") {
+    throw new GameRuleError("游戏尚未开始，请等待房主开始。");
+  }
+  if (game.status !== "speaking" && game.status !== "questioning") {
     throw new GameRuleError("当前不是发言阶段。");
   }
 
@@ -151,8 +221,16 @@ export function addDiscussion(game: GameSession, playerId: string, content: stri
 }
 
 export function addVote(game: GameSession, voterId: string, targetId: string): Vote {
+  if (game.status === "preparing") {
+    throw new GameRuleError("游戏尚未开始，请等待房主开始。");
+  }
   if (game.status !== "voting") {
     throw new GameRuleError("当前不是投票阶段。");
+  }
+
+  // Tiebreak: only allow voting for tied candidates
+  if (game._tiebreakRetry && game._tiebreakCandidates && !game._tiebreakCandidates.includes(targetId)) {
+    throw new GameRuleError("平票加时阶段只能投给平票的候选人。");
   }
 
   const voter = requireAlivePlayer(game, voterId);
@@ -184,10 +262,26 @@ export function addVote(game: GameSession, voterId: string, targetId: string): V
 }
 
 export function advanceWhoIsAITurn(game: GameSession): void {
-  if (game.mode !== "who_is_ai" || game.status !== "speaking") return;
+  if (game.mode !== "who_is_ai" || (game.status !== "speaking" && game.status !== "questioning")) return;
   const next = getNextPendingSpeaker(game);
   if (next) {
     game.currentTurnPlayerId = next.id;
+    touch(game);
+    return;
+  }
+
+  if (game.status === "speaking") {
+    // Tiebreak: skip questioning, go directly to voting
+    if (game._tiebreakRetry) {
+      game.status = "voting";
+      game.currentTurnPlayerId = undefined;
+      game.currentVotePlayerId = getWhoIsAIHumanPlayers(game)[0]?.id;
+      touch(game);
+      return;
+    }
+    game.status = "questioning";
+    game.round += 1;
+    game.currentTurnPlayerId = game.players[0]?.id;
     touch(game);
     return;
   }
@@ -303,29 +397,89 @@ export function resolveWhoIsAIVotes(game: GameSession): RoundResult {
   }
 
   const humanPlayers = getWhoIsAIHumanPlayers(game);
+  const aiPlayers = game.players.filter(p => p.type === "ai");
   const roundVotes = game.votes.filter((vote) => vote.round === game.round);
   const voterIds = new Set(roundVotes.map((vote) => vote.voterId));
   if (!humanPlayers.every((player) => voterIds.has(player.id))) {
     throw new GameRuleError("还有真人玩家未投票。");
   }
 
-  const aiPlayerId = game.aiPlayerId;
-  if (!aiPlayerId) {
-    throw new GameRuleError("谁是 AI 模式缺少 AI 玩家标识。");
+  // Exclude AI fake votes from counting
+  const aiIds = new Set(aiPlayers.map(p => p.id));
+  const humanVotes = roundVotes.filter((vote) => !aiIds.has(vote.voterId));
+  const voteCounts = countVotes(humanVotes);
+  const entries = Object.entries(voteCounts);
+  if (entries.length === 0) {
+    game.status = "ended";
+    game.winner = "ai";
+    game.currentVotePlayerId = undefined;
+    const fallbackResult: RoundResult = {
+      id: createId("round"), round: game.round,
+      eliminatedPlayerId: aiPlayers[0]?.id ?? "",
+      eliminatedPlayerName: aiPlayers[0]?.name ?? "AI",
+      voteCounts, isTieBroken: false,
+      createdAt: new Date().toISOString()
+    };
+    game.roundResults.push(fallbackResult);
+    touch(game);
+    return fallbackResult;
   }
 
-  const humanVotes = roundVotes.filter((vote) => vote.voterId !== aiPlayerId);
-  const voteCounts = countVotes(humanVotes);
   const maxVotes = Math.max(...Object.values(voteCounts));
   const topCandidates = Object.entries(voteCounts)
     .filter(([, count]) => count === maxVotes)
     .map(([playerId]) => playerId);
-  const selectedPlayerId = topCandidates.includes(aiPlayerId) ? aiPlayerId : pickRandom(topCandidates);
+
+  // Tie with AI involved → eliminate AI directly
+  const topAI = topCandidates.find(id => aiIds.has(id));
+
+  // Pure tie among humans (no AI in top candidates) → brief discussion then revote
+  if (!topAI && topCandidates.length > 1 && !game._tiebreakRetry) {
+    game._tiebreakRetry = true;
+    game._tiebreakCandidates = topCandidates;
+    game.status = "speaking";
+    game.round += 1;
+    game.currentTurnPlayerId = game.players.find(p => p.alive)?.id;
+    game.currentVotePlayerId = undefined;
+    const noticeResult: RoundResult = {
+      id: createId("round"),
+      round: game.round,
+      eliminatedPlayerId: "",
+      eliminatedPlayerName: "",
+      voteCounts,
+      isTieBroken: true,
+      createdAt: new Date().toISOString()
+    };
+    game.roundResults.push(noticeResult);
+    touch(game);
+    return noticeResult;
+  }
+
+  // Resolve: AI-in-tie or no-tie or retry-after-tiebreak
+  const selectedPlayerId = topAI ?? (topCandidates.length === 1 ? topCandidates[0] : pickRandom(topCandidates));
   const selectedPlayer = getPlayer(game, selectedPlayerId);
 
-  game.status = "ended";
-  game.winner = selectedPlayerId === aiPlayerId ? "humans" : "ai";
-  game.currentVotePlayerId = undefined;
+  selectedPlayer.alive = false;
+  game.eliminatedPlayerIds.push(selectedPlayerId);
+  delete game._tiebreakRetry;
+  delete game._tiebreakCandidates;
+
+  // Check victory
+  const remainingAIs = aiPlayers.filter(p => p.alive).length;
+  const remainingHumans = humanPlayers.filter(p => p.alive).length;
+
+  if (remainingAIs === 0) {
+    game.status = "ended";
+    game.winner = "humans";
+  } else if (remainingAIs >= remainingHumans) {
+    game.status = "ended";
+    game.winner = "ai";
+  } else {
+    game.round += 1;
+    game.status = "speaking";
+    game.currentTurnPlayerId = game.players.find(p => p.alive)?.id;
+    game.currentVotePlayerId = undefined;
+  }
 
   const roundResult: RoundResult = {
     id: createId("round"),
@@ -429,6 +583,13 @@ function pickRandom<T>(items: T[]): T {
     throw new GameRuleError("无法从空列表中随机选择。");
   }
   return items[Math.floor(Math.random() * items.length)];
+}
+
+function shuffleArray<T>(items: T[]): void {
+  for (let i = items.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [items[i], items[j]] = [items[j], items[i]];
+  }
 }
 
 function touch(game: GameSession): void {

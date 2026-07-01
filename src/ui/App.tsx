@@ -1,7 +1,7 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Bot,
   CircleAlert,
+  Copy,
   Crown,
   EyeOff,
   MessageCircle,
@@ -10,13 +10,22 @@ import {
   RotateCcw,
   Send,
   Skull,
-  User,
+  Users,
   Vote
 } from "lucide-react";
 import { gameApi } from "../api/game-api";
+import { loadSession, clearSession, saveSession, roomApi } from "../api/room-api";
 import type { ChatMessage, ClientPlayer, GameMode, GameResult, GameStatus, PublicGameState } from "../types/game";
+import { LobbyScreen } from "./LobbyScreen";
+
+type Screen = "lobby" | "playing";
 
 export function App() {
+  const [screen, setScreen] = useState<Screen>(() => {
+    const session = loadSession();
+    if (session?.roomCode) return "playing";
+    return "lobby";
+  });
   const [game, setGame] = useState<PublicGameState | null>(null);
   const [result, setResult] = useState<GameResult | null>(null);
   const [input, setInput] = useState("");
@@ -28,6 +37,12 @@ export function App() {
   const [error, setError] = useState("");
   const [selectedMode, setSelectedMode] = useState<GameMode>("undercover");
 
+  // Get auth credentials from session
+  const auth = useMemo(() => {
+    const session = loadSession();
+    return session ? { playerId: session.playerId, secret: session.secret } : null;
+  }, [screen]);
+
   const human = game?.players.find((player) => player.id === game.playerId);
   const actingPlayerId = game?.mode === "who_is_ai" ? game.currentTurnPlayerId : game?.playerId;
   const votingPlayerId = game?.mode === "who_is_ai" ? game.currentVotePlayerId : game?.playerId;
@@ -35,12 +50,131 @@ export function App() {
   const votingPlayer = game?.players.find((player) => player.id === votingPlayerId);
   const tableMessageByPlayer = useMemo(() => buildTableMessageByPlayer(activeTableMessage), [activeTableMessage]);
 
+  // ── 30 second turn timer ─────────────────────────────
+  const TURN_SECONDS = 30;
+  const isMyTurn = actingPlayerId != null && actingPlayerId === game?.playerId;
+  const isMyVote = votingPlayerId != null && votingPlayerId === game?.playerId;
+  const [turnExpiresAt, setTurnExpiresAt] = useState(0);
+  const [timeLeft, setTimeLeft] = useState(TURN_SECONDS);
+
+  // Reset timer when turn changes
+  useEffect(() => {
+    if ((isMyTurn || isMyVote) && !loading && !revealing) {
+      const expires = Date.now() + TURN_SECONDS * 1000;
+      setTurnExpiresAt(expires);
+      setTimeLeft(TURN_SECONDS);
+    } else {
+      setTurnExpiresAt(0);
+      setTimeLeft(TURN_SECONDS);
+    }
+  }, [isMyTurn, isMyVote, loading, revealing, actingPlayerId, votingPlayerId]);
+
+  // Countdown
+  useEffect(() => {
+    if (!turnExpiresAt) return;
+    const tick = setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((turnExpiresAt - Date.now()) / 1000));
+      setTimeLeft(remaining);
+      if (remaining <= 0) clearInterval(tick);
+    }, 200);
+    return () => clearInterval(tick);
+  }, [turnExpiresAt]);
+
+  // Auto-timeout when timer hits 0
+  const timeoutRef = useRef(false);
+  useEffect(() => {
+    if (timeLeft > 0 || !turnExpiresAt || loading || revealing || timeoutRef.current) return;
+    timeoutRef.current = true;
+
+    if (isMyVote && game) {
+      // Auto-vote: pick a random target
+      const targets = game.players.filter(p => p.id !== game.playerId && p.alive);
+      if (targets.length > 0) {
+        voteFor(targets[0].id);
+      }
+    } else if (isMyTurn && game) {
+      // Auto-submit placeholder speech
+      const placeholder = "时间不够了，先过了。";
+      setInput(placeholder);
+      const formEvent = { preventDefault: () => {} } as FormEvent;
+      submitText(formEvent);
+    }
+    // Reset after handling
+    setTimeout(() => { timeoutRef.current = false; }, 1000);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timeLeft]);
+
   useEffect(() => {
     if (!game || game.status !== "ended" || result || revealing) return;
-    gameApi.getResult(game.gameId).then(setResult).catch((err: Error) => setError(err.message));
-  }, [game, result, revealing]);
+    gameApi.getResult(game.gameId, auth?.playerId, auth?.secret).then(setResult).catch((err: Error) => setError(err.message));
+  }, [game, result, revealing, auth]);
 
-  async function startGame() {
+  // Track visible message IDs in a ref to avoid poll interval restarts
+  const visibleMsgIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    visibleMsgIdsRef.current = new Set(visibleMessages.map((m) => m.id));
+  }, [visibleMessages]);
+
+  // Resume game on page refresh for who_is_ai mode
+  useEffect(() => {
+    if (screen !== "playing" || game) return;
+    const session = loadSession();
+    if (!session?.roomCode) {
+      setScreen("lobby");
+      return;
+    }
+
+    // Try to find the game by reading room state
+    roomApi.getRoomState(session.roomCode)
+      .then((state) => {
+        if (state.gameId) {
+          return gameApi.getGame(state.gameId, session.playerId, session.secret);
+        }
+        return null;
+      })
+      .then((resumed) => {
+        if (resumed) {
+          setGame(resumed);
+          setVisibleMessages(resumed.messages);
+        } else {
+          setScreen("lobby");
+        }
+      })
+      .catch(() => setScreen("lobby"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Poll for game updates in who_is_ai mode (including preparing)
+  useEffect(() => {
+    if (!game || game.mode !== "who_is_ai" || game.status === "ended") return;
+    const isPreparing = game.status === "preparing";
+
+    const playerId = auth?.playerId;
+    const secret = auth?.secret;
+    let active = true;
+
+    const interval = setInterval(async () => {
+      if (!active || loading || revealing) return;
+      try {
+        const fresh = await gameApi.getGame(game.gameId, playerId, secret);
+        if (!active) return;
+        const hasNewMessages = fresh.messages.some((m) => !visibleMsgIdsRef.current.has(m.id));
+        const statusChanged = fresh.status !== game.status
+          || fresh.currentTurnPlayerId !== game.currentTurnPlayerId
+          || fresh.currentVotePlayerId !== game.currentVotePlayerId;
+        if (hasNewMessages || statusChanged) {
+          await revealGameUpdate(fresh);
+        }
+      } catch {
+        // silent poll failure
+      }
+    }, isPreparing ? 1000 : 2000);
+
+    return () => { active = false; clearInterval(interval); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [game?.gameId, game?.mode, game?.status, game?.currentTurnPlayerId, game?.currentVotePlayerId, loading, revealing]);
+
+  async function startSinglePlayerGame() {
     await run(async () => {
       const nextGame = await gameApi.createGame(selectedMode);
       setResult(null);
@@ -49,7 +183,47 @@ export function App() {
       setActiveTableMessage(null);
       setVisibleMessages(nextGame.messages);
       setGame(nextGame);
+      setScreen("playing");
     });
+  }
+
+  const handleGameReady = useCallback((nextGame: PublicGameState) => {
+    setResult(null);
+    setInput("");
+    setSelectedTarget("");
+    setActiveTableMessage(null);
+    setVisibleMessages(nextGame.messages);
+    setGame(nextGame);
+    setScreen("playing");
+  }, []);
+
+  async function handleStartGame() {
+    if (!game || game.mode !== "who_is_ai" || game.status !== "preparing") return;
+    const session = loadSession();
+    if (!session?.isHost) return;
+
+    await run(async () => {
+      const nextGame = await gameApi.startGame(game.gameId, auth?.playerId, auth?.secret);
+      await revealGameUpdate(nextGame);
+    });
+  }
+
+  function handleRestart() {
+    clearSession();
+    setGame(null);
+    setResult(null);
+    setInput("");
+    setSelectedTarget("");
+    setActiveTableMessage(null);
+    setVisibleMessages([]);
+    setScreen("lobby");
+  }
+
+  function handleBackToLobby() {
+    clearSession();
+    setGame(null);
+    setResult(null);
+    setScreen("lobby");
   }
 
   async function submitText(event: FormEvent) {
@@ -65,10 +239,10 @@ export function App() {
       }
       const nextGame =
         game.mode === "who_is_ai"
-          ? await gameApi.submitSpeech(game.gameId, submitterId, content)
+          ? await gameApi.submitSpeech(game.gameId, submitterId, content, auth?.playerId, auth?.secret)
           : game.status === "speaking"
-            ? await gameApi.submitSpeech(game.gameId, submitterId, content)
-            : await gameApi.submitDiscussion(game.gameId, submitterId, content);
+            ? await gameApi.submitSpeech(game.gameId, submitterId, content, auth?.playerId, auth?.secret)
+            : await gameApi.submitDiscussion(game.gameId, submitterId, content, auth?.playerId, auth?.secret);
       setInput("");
       await revealGameUpdate(nextGame);
     });
@@ -85,7 +259,7 @@ export function App() {
     }
 
     await run(async () => {
-      const nextGame = await gameApi.submitVote(game.gameId, voterId, targetId);
+      const nextGame = await gameApi.submitVote(game.gameId, voterId, targetId, auth?.playerId, auth?.secret);
       await revealGameUpdate(nextGame);
     });
   }
@@ -108,29 +282,67 @@ export function App() {
     const queuedMessages = nextGame.messages.filter((message) => !visibleIds.has(message.id));
 
     setRevealing(queuedMessages.length > 0);
-    setActiveTableMessage(null);
     setVisibleMessages(alreadyVisible);
     setGame(nextGame);
 
     for (const message of queuedMessages) {
-      await wait(message.type === "system" ? 520 : 760);
+      const isMyMessage = message.playerId === nextGame.playerId;
+      const isSpeech = message.type === "speech" || message.type === "discussion";
+
+      // Simulate typing delay for other players' messages (AI and other humans)
+      if (isSpeech && !isMyMessage) {
+        const charDelay = Math.min(message.content.length * 60, 3000);
+        const typingDelay = 800 + charDelay;
+        // Show "typing" indicator
+        setActiveTableMessage({
+          ...message,
+          content: "正在输入..."
+        });
+        await wait(typingDelay);
+      }
+
       setVisibleMessages((current) => [...current, message]);
-      setActiveTableMessage(message.playerId && message.type !== "vote" ? message : null);
+
+      // Show the actual speech bubble
+      if (message.playerId && message.type !== "vote") {
+        setActiveTableMessage(message);
+      }
+
+      // Let reader absorb the message
+      if (isSpeech) {
+        await wait(isMyMessage ? 800 : 2200);
+      } else if (message.type === "system") {
+        await wait(600);
+      }
     }
 
-    await wait(520);
+    // Clear bubble after all messages revealed
+    await wait(600);
     setActiveTableMessage(null);
     setRevealing(false);
+
+    if (nextGame.status === "ended") {
+      const finalResult = await gameApi.getResult(nextGame.gameId, auth?.playerId, auth?.secret);
+      setResult(finalResult);
+    }
   }
 
-  if (!game) {
+  if (screen === "lobby") {
     return (
-      <main className="arcade-shell start-shell">
-        <StartPanel loading={loading} mode={selectedMode} setMode={setSelectedMode} onStart={startGame} />
+      <>
+        <LobbyScreen
+          mode={selectedMode}
+          setMode={setSelectedMode}
+          loading={loading}
+          onStartSinglePlayer={startSinglePlayerGame}
+          onGameReady={handleGameReady}
+        />
         {error && <ErrorToast message={error} />}
-      </main>
+      </>
     );
   }
+
+  if (!game) return null;
 
   return (
     <main className="arcade-shell">
@@ -140,9 +352,13 @@ export function App() {
             <p className="eyebrow">PIXEL TABLE</p>
             <h1>{game.mode === "who_is_ai" ? "谁是 AI" : "谁是卧底"}</h1>
           </div>
-          <PhasePanel game={game} />
-          <WordCard mode={game.mode} word={game.yourWord} />
-          <button className="ghost-button compact" type="button" onClick={startGame} disabled={loading}>
+          {game.status === "preparing" ? (
+            <PreparingHUD game={game} onStart={handleStartGame} loading={loading} />
+          ) : (
+            <PhasePanel game={game} />
+          )}
+          <WordCard mode={game.mode} word={game.yourWord} topic={game.topic} />
+          <button className="ghost-button compact" type="button" onClick={handleRestart} disabled={loading}>
             <RotateCcw size={17} />
             重开
           </button>
@@ -160,9 +376,23 @@ export function App() {
             />
 
             {game.status === "ended" && result ? (
-              <ResultPanel result={result} onRestart={startGame} loading={loading} />
+              <ResultPanel result={result} onRestart={handleRestart} loading={loading} />
+            ) : game.status === "preparing" ? (
+              <PreparingPanel game={game} onStart={handleStartGame} loading={loading} onRefreshGame={() => {
+                const session = loadSession();
+                if (session?.roomCode) {
+                  roomApi.getRoomState(session.roomCode).then(state => {
+                    if (state.gameId) {
+                      gameApi.getGame(state.gameId, session.playerId, session.secret).then(g => {
+                        setGame(g);
+                        setVisibleMessages(g.messages);
+                      }).catch(() => {});
+                    }
+                  }).catch(() => {});
+                }
+              }} />
             ) : game.status === "voting" ? (
-              <VoteHint game={game} votingPlayerName={votingPlayer?.name} loading={loading || revealing} />
+              <VoteHint game={game} votingPlayerName={votingPlayer?.name} loading={loading || revealing} timeLeft={timeLeft} isMyVote={isMyVote} />
             ) : (
               <TextInput
                 game={game}
@@ -172,6 +402,8 @@ export function App() {
                 onSubmit={submitText}
                 loading={loading || revealing}
                 disabled={game.mode === "undercover" ? !human?.alive : !actingPlayerId}
+                timeLeft={timeLeft}
+                isMyTurn={isMyTurn}
               />
             )}
           </section>
@@ -181,50 +413,6 @@ export function App() {
       </section>
       {error && <ErrorToast message={error} />}
     </main>
-  );
-}
-
-function StartPanel({
-  loading,
-  mode,
-  setMode,
-  onStart
-}: {
-  loading: boolean;
-  mode: GameMode;
-  setMode: (mode: GameMode) => void;
-  onStart: () => void;
-}) {
-  return (
-    <section className="start-panel">
-      <div className="start-table" aria-hidden="true">
-        <div className="orbit-card orbit-one">卧</div>
-        <div className="orbit-card orbit-two">人</div>
-        <div className="orbit-card orbit-three">AI</div>
-        <div className="neon-table-core" />
-      </div>
-      <div className="start-copy">
-        <p className="eyebrow">PIXEL TABLE</p>
-        <h1>{mode === "who_is_ai" ? "谁是 AI" : "谁是卧底"}</h1>
-        <p>
-          {mode === "who_is_ai"
-            ? "3 个真人和 1 个隐藏 AI 轮流发言，最后投出你觉得最像 AI 的玩家。"
-            : "坐上霓虹圆桌，和 3 个 AI 玩家轮流发言、互相质疑、投票淘汰。"}
-        </p>
-        <div className="mode-switch" role="group" aria-label="游戏模式">
-          <button type="button" className={mode === "undercover" ? "active" : ""} onClick={() => setMode("undercover")}>
-            谁是卧底
-          </button>
-          <button type="button" className={mode === "who_is_ai" ? "active" : ""} onClick={() => setMode("who_is_ai")}>
-            谁是 AI
-          </button>
-        </div>
-        <button className="primary-button" type="button" onClick={onStart} disabled={loading}>
-          <Play size={19} />
-          {loading ? "正在开局" : "开始游戏"}
-        </button>
-      </div>
-    </section>
   );
 }
 
@@ -246,57 +434,77 @@ function GameStage({
   return (
     <section className="stage-panel" aria-label="游戏圆桌">
       <div className="table-aura" aria-hidden="true" />
-      <div className="round-table">
-        <div className="table-ring" />
-        <div className="table-status">
-          <span>{statusLabel(game.status)}</span>
-          <strong>{game.phase.title}</strong>
+      <div className="table-layout">
+        <div className="round-table">
+          <div className="table-ring" />
+          <div className="table-status">
+            <span>{statusLabel(game.status)}</span>
+            <strong>{game.phase.title}</strong>
+          </div>
         </div>
-      </div>
 
-      {game.players.map((player) => (
-        <PlayerSeat
-          key={player.id}
-          player={player}
-          isHuman={game.mode === "who_is_ai" ? player.type === "human" : player.id === game.playerId}
-          message={tableMessageByPlayer.get(player.id)}
-          isSpeaking={tableMessageByPlayer.has(player.id)}
-          canVote={canVoteFor(game, player, votingPlayerId)}
-          selected={selectedTarget === player.id}
-          onVote={() => onVote(player.id)}
-          loading={loading}
-        />
-      ))}
+        {game.players.map((player, index) => {
+          const total = game.players.length;
+          const angle = (360 / total) * index - 90;
+          const seatStyle = getSeatPosition(angle, total);
+          return (
+            <PlayerSeat
+              key={player.id}
+              player={player}
+              isHuman={player.id === game.playerId}
+              isYou={player.id === game.playerId && (
+              player.id === game.currentTurnPlayerId || player.id === game.currentVotePlayerId
+            )}
+            message={tableMessageByPlayer.get(player.id)}
+            isSpeaking={tableMessageByPlayer.has(player.id)}
+            canVote={canVoteFor(game, player, votingPlayerId)}
+            selected={selectedTarget === player.id}
+            onVote={() => onVote(player.id)}
+            loading={loading}
+            seatStyle={seatStyle}
+          />
+        );
+      })}
+      </div>
     </section>
   );
 }
 
 function canVoteFor(game: PublicGameState, player: ClientPlayer, votingPlayerId?: string): boolean {
   if (game.status !== "voting" || !player.alive) return false;
-  if (game.mode === "who_is_ai") return Boolean(votingPlayerId) && player.id !== votingPlayerId;
+  if (game.mode === "who_is_ai") {
+    if (!votingPlayerId || player.id === votingPlayerId) return false;
+    // Tiebreak: only tied candidates can be voted for
+    if ((game as any)._tiebreakCandidates && !(game as any)._tiebreakCandidates.includes(player.id)) return false;
+    return true;
+  }
   return player.id !== game.playerId;
 }
 
 function PlayerSeat({
   player,
   isHuman,
+  isYou,
   message,
   isSpeaking,
   canVote,
   selected,
   onVote,
-  loading
+  loading,
+  seatStyle
 }: {
   player: ClientPlayer;
   isHuman: boolean;
+  isYou?: boolean;
   message?: ChatMessage;
   isSpeaking: boolean;
   canVote: boolean;
   selected: boolean;
   onVote: () => void;
   loading: boolean;
+  seatStyle: React.CSSProperties;
 }) {
-  const style = { "--accent": player.avatar.accent } as React.CSSProperties;
+  const style = { "--accent": player.avatar.accent, ...seatStyle } as React.CSSProperties;
   const content = (
     <>
       {canVote && (
@@ -323,7 +531,7 @@ function PlayerSeat({
   if (canVote) {
     return (
       <button
-        className={`player-seat seat-${player.seat} ${selected ? "selected" : ""} ${isSpeaking ? "is-speaking" : ""}`}
+        className={`player-seat ${selected ? "selected" : ""} ${isSpeaking ? "is-speaking" : ""} ${isYou ? "is-you" : ""}`}
         style={style}
         type="button"
         onClick={onVote}
@@ -337,29 +545,42 @@ function PlayerSeat({
   }
 
   return (
-    <div className={`player-seat seat-${player.seat} ${isHuman ? "is-human" : ""} ${isSpeaking ? "is-speaking" : ""}`} style={style}>
+    <div className={`player-seat ${isHuman ? "is-human" : ""} ${isSpeaking ? "is-speaking" : ""} ${isYou ? "is-you" : ""}`} style={style}>
       {content}
     </div>
   );
 }
 
 function Avatar({ player, isHuman }: { player: ClientPlayer; isHuman: boolean }) {
-  return (
-    <div className={`avatar-frame face-${player.avatar.face} ${player.alive ? "" : "is-out"}`}>
-      <div className="avatar-head">
-        <span className="eye left-eye" />
-        <span className="eye right-eye" />
-        <span className="mouth" />
-        {player.avatar.face === "cat" && (
-          <>
-            <span className="ear left-ear" />
-            <span className="ear right-ear" />
-          </>
-        )}
-        {player.avatar.face === "bot" && <span className="antenna" />}
-        {player.avatar.face === "mask" && <span className="mask-line" />}
+  const seed = player.id.replace(/[^a-zA-Z0-9]/g, "");
+  const dicebearUrl = `https://api.dicebear.com/9.x/pixel-art/svg?seed=${seed}&backgroundColor=171026,21163a,2a2143,19152f,342652`;
+  const [imgFailed, setImgFailed] = useState(false);
+
+  if (imgFailed) {
+    // Fallback: colored circle with initials
+    const colors = ["#ff66c4", "#5be7ff", "#ffe66d", "#8dff7a", "#ff9f43", "#c084fc", "#fb923c", "#34d399"];
+    const colorIndex = seed.split("").reduce((sum, c) => sum + c.charCodeAt(0), 0) % colors.length;
+    return (
+      <div className={`avatar-frame ${player.alive ? "" : "is-out"}`} style={{ background: "transparent", border: "none", boxShadow: "none" }}>
+        <div style={{
+          width: 80, height: 80, borderRadius: "50%", background: colors[colorIndex],
+          display: "grid", placeItems: "center", fontSize: 28, fontWeight: 900,
+          color: "var(--ink)", boxShadow: "4px 4px 0 #0a0613"
+        }}>
+          {player.name.slice(0, 2)}
+        </div>
       </div>
-      <div className="avatar-body">{isHuman ? <User size={20} /> : <Bot size={20} />}</div>
+    );
+  }
+
+  return (
+    <div className={`avatar-frame avatar-dicebear ${player.alive ? "" : "is-out"}`}>
+      <img
+        src={dicebearUrl}
+        alt={player.name}
+        style={{ width: 80, height: 80, borderRadius: "50%", background: "var(--panel-2)" }}
+        onError={() => setImgFailed(true)}
+      />
     </div>
   );
 }
@@ -370,6 +591,133 @@ function SpeechBubble({ message }: { message: ChatMessage }) {
       <span>{message.type === "vote" ? "投票" : message.type === "discussion" ? "讨论" : "发言"}</span>
       <p>{message.content}</p>
     </div>
+  );
+}
+
+function countJoinedPlayers(game: PublicGameState): number {
+  const placeholders = new Set(["玩家 2", "玩家 3", "玩家 4", "???", "神秘玩家"]);
+  return game.players.filter((p) => p.alive && !placeholders.has(p.name)).length;
+}
+
+function getPreparingHumanSlots(game: PublicGameState): ClientPlayer[] {
+  return game.players.filter((p) => !p.id.endsWith("_ai") && p.name !== "神秘玩家");
+}
+
+function isJoinedHumanSlot(player: ClientPlayer): boolean {
+  return !player.name.startsWith("玩家") && player.name !== "神秘玩家";
+}
+
+function countAISlots(game: PublicGameState): number {
+  return game.players.filter(p => p.id.includes("_ai")).length;
+}
+
+function PreparingHUD({ game, onStart, loading }: { game: PublicGameState; onStart: () => void; loading: boolean }) {
+  const session = loadSession();
+  const isHost = session?.isHost ?? false;
+  const roomCode = session?.roomCode ?? "";
+  const humanCount = countJoinedPlayers(game);
+  const maxHumans = getPreparingHumanSlots(game).length;
+  const aiSlots = countAISlots(game);
+
+  return (
+    <section className="phase-panel">
+      <div className="phase-title">
+        <Users size={19} />
+        <div>
+          <p className="eyebrow">房间 {roomCode}</p>
+          <h2>等待玩家（{maxHumans}+{aiSlots}人局）</h2>
+        </div>
+      </div>
+      <p>
+        {isHost
+          ? `已加入 ${humanCount}/${maxHumans} 人，全部到齐后开始游戏。`
+          : `等待房主开始游戏... (${humanCount}/${maxHumans})`}
+      </p>
+      <div className="phase-steps">
+        {getPreparingHumanSlots(game).map((p) => (
+          <span className={`phase-step ${isJoinedHumanSlot(p) ? "active" : ""}`} key={p.id}>
+            {isJoinedHumanSlot(p) ? p.name : "等待中"}
+          </span>
+        ))}
+        <span className="phase-step done">AI×{aiSlots}</span>
+      </div>
+    </section>
+  );
+}
+
+function PreparingPanel({ game, onStart, loading, onRefreshGame }: { game: PublicGameState; onStart: () => void; loading: boolean; onRefreshGame: () => void }) {
+  const session = loadSession();
+  const isHost = session?.isHost ?? false;
+  const roomCode = session?.roomCode ?? "";
+  const humanCount = countJoinedPlayers(game);
+  const maxHumans = getPreparingHumanSlots(game).length;
+  const [copied, setCopied] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const roomUrl = `${window.location.protocol}//${window.location.host}?room=${roomCode}`;
+
+  function handleCopy() {
+    async function doCopy() {
+      const textToCopy = `${roomUrl}`;
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(textToCopy);
+      } else {
+        const textarea = document.createElement("textarea");
+        textarea.value = textToCopy;
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand("copy");
+        document.body.removeChild(textarea);
+      }
+    }
+    doCopy().then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }).catch(() => {});
+  }
+
+  return (
+    <section className="action-panel" style={{ gridTemplateColumns: "1fr", gap: 14 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <Copy size={18} color="var(--coin)" />
+        <span style={{ color: "var(--paper)", fontWeight: 950, fontSize: 15 }}>
+          房间码 <strong style={{ color: "var(--coin)", fontSize: 24, letterSpacing: 4, marginLeft: 8 }}>{roomCode}</strong>
+        </span>
+        <button className="ghost-button compact" type="button" onClick={handleCopy} style={{ marginLeft: "auto" }}>
+          {copied ? "已复制" : "复制链接"}
+        </button>
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", background: "rgba(255,230,109,0.06)", border: "1px solid rgba(255,230,109,0.15)" }}>
+        <span style={{ color: "var(--coin)", fontSize: 12, fontWeight: 700, flexShrink: 0 }}>话题</span>
+        <span style={{ color: "var(--paper)", fontSize: 13, flex: 1 }}>{game.topic ?? "敬请期待"}</span>
+        {isHost && (
+          <button
+            className="ghost-button compact"
+            type="button"
+            onClick={async () => {
+              setRefreshing(true);
+              try {
+                await fetch(`/api/room/topic?roomCode=${roomCode}`);
+                onRefreshGame();
+              } catch { /* */ }
+              setRefreshing(false);
+            }}
+            style={{ fontSize: 11, minHeight: 28, padding: "0 8px", flexShrink: 0 }}
+            disabled={loading || refreshing}
+          >{refreshing ? "..." : "换一个"}</button>
+        )}
+      </div>
+      <p style={{ margin: 0, color: "var(--muted)", fontSize: 11, wordBreak: "break-all" }}>
+        其他玩家打开 <strong style={{ color: "var(--cyan)" }}>{roomUrl}</strong>
+      </p>
+      {isHost ? (
+        <button className="primary-button" type="button" onClick={onStart} disabled={loading || humanCount < maxHumans}>
+          <Play size={18} />
+          {loading ? "正在开局" : humanCount < maxHumans ? `还需 ${maxHumans - humanCount} 名玩家` : "开始游戏"}
+        </button>
+      ) : (
+        <p className="waiting-hint" style={{ textAlign: "center" }}>等待房主开始游戏（{humanCount}/{maxHumans}）</p>
+      )}
+    </section>
   );
 }
 
@@ -385,7 +733,8 @@ function PhasePanel({ game }: { game: PublicGameState }) {
       </div>
       <p>{game.phase.helperText}</p>
       <div className="phase-steps" aria-label="流程进度">
-        <PhaseStep active={game.status === "speaking"} done={hasReached(game.status, "voting")} label="发言" />
+        <PhaseStep active={game.status === "speaking"} done={hasReached(game.status, "questioning")} label="发言" />
+        {game.mode === "who_is_ai" && <PhaseStep active={game.status === "questioning"} done={hasReached(game.status, "voting")} label="追问" />}
         {game.mode === "undercover" && <PhaseStep active={game.status === "discussion"} done={hasReached(game.status, "voting")} label="讨论" />}
         <PhaseStep active={game.status === "voting"} done={game.status === "ended"} label="投票" />
         <PhaseStep active={game.status === "ended"} done={game.status === "ended"} label="结算" />
@@ -398,14 +747,14 @@ function PhaseStep({ active, done, label }: { active: boolean; done: boolean; la
   return <span className={`phase-step ${active ? "active" : ""} ${done ? "done" : ""}`}>{label}</span>;
 }
 
-function WordCard({ mode, word }: { mode: GameMode; word: string }) {
+function WordCard({ mode, word, topic }: { mode: GameMode; word: string; topic?: string }) {
   return (
     <section className="word-card">
       <div className="word-card-top">
         <EyeOff size={18} />
-        <span>{mode === "who_is_ai" ? "任务" : "你的词牌"}</span>
+        <span>{mode === "who_is_ai" ? "本局话题" : "你的词牌"}</span>
       </div>
-      <strong>{word}</strong>
+      <strong>{mode === "who_is_ai" ? topic ?? word : word}</strong>
     </section>
   );
 }
@@ -417,7 +766,9 @@ function TextInput({
   setValue,
   onSubmit,
   loading,
-  disabled
+  disabled,
+  timeLeft,
+  isMyTurn
 }: {
   game: PublicGameState;
   actingPlayerName?: string;
@@ -426,19 +777,32 @@ function TextInput({
   onSubmit: (event: FormEvent) => void;
   loading: boolean;
   disabled?: boolean;
+  timeLeft: number;
+  isMyTurn: boolean;
 }) {
   const isWhoIsAI = game.mode === "who_is_ai";
   const isWaitingForOthers = isWhoIsAI && disabled && !loading;
+  const isQuestioning = game.status === "questioning";
+  const showTimer = (isMyTurn || (!isWhoIsAI && !disabled)) && !loading;
   return (
     <form className="action-panel" onSubmit={onSubmit}>
       <label htmlFor="player-message">
-        {isWhoIsAI
-          ? isWaitingForOthers
-            ? "等待其他玩家发言"
-            : `轮到 ${actingPlayerName ?? "玩家"} 发言`
-          : game.status === "speaking"
-            ? "你的发言"
-            : "你的讨论"}
+        <span>
+          {isWhoIsAI
+            ? isWaitingForOthers
+              ? "等待其他玩家发言"
+              : isQuestioning
+                ? `轮到 ${actingPlayerName ?? "玩家"} 追问复盘`
+                : `轮到 ${actingPlayerName ?? "玩家"} 发言`
+            : game.status === "speaking"
+              ? "你的发言"
+              : "你的讨论"}
+        </span>
+        {showTimer && (
+          <span className={`turn-timer ${timeLeft <= 5 ? "urgent" : ""}`}>
+            {timeLeft}s
+          </span>
+        )}
       </label>
       <textarea
         id="player-message"
@@ -448,7 +812,9 @@ function TextInput({
           isWaitingForOthers
             ? "其他玩家正在发言，请耐心等待..."
             : isWhoIsAI
-              ? "输入这一位真人玩家的自然发言"
+              ? isQuestioning
+                ? "根据前面发言补充、质疑或澄清一句"
+                : "围绕本局话题自然回答一句"
               : game.status === "speaking"
                 ? "输入一句不露词的描述"
                 : "输入你的质疑或辩解"
@@ -456,26 +822,38 @@ function TextInput({
         maxLength={90}
         disabled={loading || disabled}
       />
+      <div className="input-footer">
+        <span className={`char-count ${value.length > 80 ? "near-limit" : ""} ${value.length > 88 ? "at-limit" : ""}`}>
+          {value.length}/90
+        </span>
+      </div>
       <button className="primary-button" type="submit" disabled={loading || disabled || !value.trim()}>
         <Send size={18} />
-        {loading ? "AI 思考中" : game.phase.actionLabel}
+        {loading ? getLoadingText(game) : game.phase.actionLabel}
       </button>
     </form>
   );
 }
 
-function VoteHint({ game, votingPlayerName, loading }: { game: PublicGameState; votingPlayerName?: string; loading: boolean }) {
+function VoteHint({ game, votingPlayerName, loading, timeLeft, isMyVote }: { game: PublicGameState; votingPlayerName?: string; loading: boolean; timeLeft: number; isMyVote: boolean }) {
   return (
     <section className="vote-hint">
       <div className="vote-title">
         <Vote size={19} />
         <span>
           {loading
-            ? "投票结算中"
+            ? "正在结算"
             : game.mode === "who_is_ai"
-              ? `轮到 ${votingPlayerName ?? "玩家"} 投票`
+              ? isMyVote
+                ? "点击玩家头顶的投票按钮"
+                : `轮到 ${votingPlayerName ?? "玩家"} 投票`
               : "点击玩家头顶的投票按钮"}
         </span>
+        {isMyVote && !loading && (
+          <span className={`turn-timer ${timeLeft <= 5 ? "urgent" : ""}`}>
+            {timeLeft}s
+          </span>
+        )}
       </div>
     </section>
   );
@@ -489,6 +867,20 @@ function Timeline({ messages, players }: { messages: ChatMessage[]; players: Cli
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages.length]);
 
+  // Group messages by round for visual separators
+  const grouped = useMemo(() => {
+    const groups: Array<{ round: number; items: ChatMessage[] }> = [];
+    for (const msg of messages) {
+      const last = groups.at(-1);
+      if (last && last.round === msg.round) {
+        last.items.push(msg);
+      } else {
+        groups.push({ round: msg.round, items: [msg] });
+      }
+    }
+    return groups;
+  }, [messages]);
+
   return (
     <section className="timeline-panel" aria-live="polite">
       <div className="timeline-title">
@@ -499,11 +891,16 @@ function Timeline({ messages, players }: { messages: ChatMessage[]; players: Cli
         {messages.length === 0 ? (
           <div className="empty-timeline">圆桌已就位，轮到当前玩家开口。</div>
         ) : (
-          messages.map((message) => (
-            <article className={`timeline-message message-${message.type}`} key={message.id}>
-              <span>{message.type === "system" ? "系统" : message.playerName ?? (message.playerId ? nameById.get(message.playerId) : "")}</span>
-              <p>{message.content}</p>
-            </article>
+          grouped.map((group, gi) => (
+            <div key={group.round} style={{ display: "contents" }}>
+              {gi > 0 && <div className="timeline-round-sep">第 {group.round} 轮</div>}
+              {group.items.map((message) => (
+                <article className={`timeline-message message-${message.type}`} key={message.id}>
+                  <span>{message.type === "system" ? "系统" : message.playerName ?? (message.playerId ? nameById.get(message.playerId) : "")}</span>
+                  <p>{message.content}</p>
+                </article>
+              ))}
+            </div>
           ))
         )}
         <div ref={bottomRef} />
@@ -524,12 +921,12 @@ function ResultPanel({ result, onRestart, loading }: { result: GameResult; onRes
       </div>
       <div className="reveal-grid">
         {result.players.map((player) => (
-          <div className="reveal-card" key={player.id}>
+          <div className={`reveal-card ${result.mode === "who_is_ai" && player.type === "ai" ? "is-ai" : ""}`} key={player.id}>
             <span>{player.name}</span>
             {result.mode === "who_is_ai" ? (
               <>
-                <b>{player.id === result.aiPlayerId ? "隐藏 AI" : "真人玩家"}</b>
-                <small>{player.id === result.aiPlayerId ? "成功伪装" : "成功识破"}</small>
+                <b>{player.type === "ai" ? "隐藏 AI" : "真人玩家"}</b>
+                <small>{player.type === "ai" ? "AI 伪装者" : "真人"}</small>
               </>
             ) : (
               <>
@@ -570,15 +967,35 @@ function buildTableMessageByPlayer(message: ChatMessage | null): Map<string, Cha
 }
 
 function hasReached(status: GameStatus, target: GameStatus): boolean {
-  const order: GameStatus[] = ["speaking", "discussion", "voting", "ended"];
+  const order: GameStatus[] = ["preparing", "speaking", "questioning", "discussion", "voting", "ended"];
   return order.indexOf(status) >= order.indexOf(target);
 }
 
 function statusLabel(status: GameStatus): string {
   if (status === "speaking") return "发言";
+  if (status === "questioning") return "追问";
   if (status === "discussion") return "讨论";
   if (status === "voting") return "投票";
   return "结算";
+}
+
+function getLoadingText(game: PublicGameState): string {
+  if (game.status === "voting") return "正在结算";
+  if (game.status === "preparing") return "正在准备";
+  return "正在输入...";
+}
+
+function getSeatPosition(angleDeg: number, total: number): React.CSSProperties {
+  const angleRad = (angleDeg * Math.PI) / 180;
+  // Radius adapts to player count: more players = slightly larger ring
+  const baseRadius = total <= 4 ? 48 : total <= 6 ? 50 : 52;
+  const left = 50 + baseRadius * Math.cos(angleRad);
+  const top = 50 + baseRadius * Math.sin(angleRad);
+  return {
+    left: `${left}%`,
+    top: `${top}%`,
+    transform: "translate(-50%, -50%)"
+  };
 }
 
 function wait(ms: number): Promise<void> {

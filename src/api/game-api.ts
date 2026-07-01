@@ -49,39 +49,62 @@ function readErrorMessage(payload: unknown): string | null {
 }
 
 export const gameApi = {
-  createGame(mode: GameMode = "undercover") {
+  createGame(mode: GameMode = "undercover", roomCode?: string, playerId?: string) {
     return request<PublicGameState>("/api/game/create", {
       method: "POST",
-      body: JSON.stringify({ mode })
+      body: JSON.stringify({ mode, roomCode, playerId })
     });
   },
 
-  getGame(gameId: string) {
-    return request<PublicGameState>(`/api/game/${gameId}`);
+  getGame(gameId: string, playerId?: string, secret?: string) {
+    return request<PublicGameState>(`/api/game/${gameId}`, {
+      headers: authHeaders(playerId, secret)
+    });
   },
 
-  submitSpeech(gameId: string, playerId: string, content: string) {
+  submitSpeech(gameId: string, playerId: string, content: string, authPlayerId?: string, authSecret?: string) {
     return request<PublicGameState>(`/api/game/${gameId}/speech`, {
       method: "POST",
-      body: JSON.stringify({ playerId, content })
+      body: JSON.stringify({ playerId, content }),
+      headers: authHeaders(authPlayerId, authSecret)
     });
   },
 
-  submitDiscussion(gameId: string, playerId: string, content: string) {
+  submitDiscussion(gameId: string, playerId: string, content: string, authPlayerId?: string, authSecret?: string) {
     return request<PublicGameState>(`/api/game/${gameId}/discussion`, {
       method: "POST",
-      body: JSON.stringify({ playerId, content })
+      body: JSON.stringify({ playerId, content }),
+      headers: authHeaders(authPlayerId, authSecret)
     });
   },
 
-  submitVote(gameId: string, voterId: string, targetId: string) {
+  submitVote(gameId: string, voterId: string, targetId: string, authPlayerId?: string, authSecret?: string) {
     return request<PublicGameState>(`/api/game/${gameId}/vote`, {
       method: "POST",
-      body: JSON.stringify({ voterId, targetId })
+      body: JSON.stringify({ voterId, targetId }),
+      headers: authHeaders(authPlayerId, authSecret)
     });
   },
 
-  getResult(gameId: string) {
-    return request<GameResult>(`/api/game/${gameId}/result`);
+  getResult(gameId: string, playerId?: string, secret?: string) {
+    return request<GameResult>(`/api/game/${gameId}/result`, {
+      headers: authHeaders(playerId, secret)
+    });
+  },
+
+  startGame(gameId: string, playerId?: string, secret?: string) {
+    return request<PublicGameState>(`/api/game/${gameId}/start`, {
+      method: "POST",
+      body: JSON.stringify({ playerId }),
+      headers: authHeaders(playerId, secret)
+    });
   }
 };
+
+function authHeaders(playerId?: string, secret?: string): Record<string, string> | undefined {
+  if (!playerId) return undefined;
+  return {
+    "X-Player-Id": playerId,
+    "X-Player-Secret": secret ?? ""
+  };
+}

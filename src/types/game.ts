@@ -1,7 +1,7 @@
 export type GameMode = "undercover" | "who_is_ai";
 export type PlayerType = "human" | "ai";
 export type PlayerRole = "civilian" | "undercover";
-export type GameStatus = "speaking" | "discussion" | "voting" | "ended";
+export type GameStatus = "preparing" | "speaking" | "questioning" | "discussion" | "voting" | "ended";
 export type Winner = "civilian" | "undercover" | "humans" | "ai";
 
 export interface ClientPlayer {
@@ -61,6 +61,7 @@ export interface PublicGameState {
   mode: GameMode;
   playerId: string;
   yourWord: string;
+  topic?: string;
   status: GameStatus;
   round: number;
   currentTurnPlayerId?: string;
@@ -72,6 +73,8 @@ export interface PublicGameState {
   phase: PhaseInfo;
   latestEvent?: ChatMessage;
   winner?: Winner;
+  _tiebreakRetry?: boolean;
+  _tiebreakCandidates?: string[];
 }
 
 export interface GameResult {

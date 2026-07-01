@@ -1,7 +1,7 @@
 export type GameMode = "undercover" | "who_is_ai";
 export type PlayerType = "human" | "ai";
 export type PlayerRole = "civilian" | "undercover";
-export type GameStatus = "speaking" | "discussion" | "voting" | "ended";
+export type GameStatus = "preparing" | "speaking" | "questioning" | "discussion" | "voting" | "ended";
 export type Winner = "civilian" | "undercover" | "humans" | "ai";
 export type SpeechIntensity = "vague" | "medium" | "specific";
 
@@ -75,6 +75,7 @@ export interface GameSession {
   players: Player[];
   civilianWord: string;
   undercoverWord: string;
+  topic?: string;
   undercoverPlayerId: string;
   aiPlayerId?: string;
   currentTurnPlayerId?: string;
@@ -85,6 +86,10 @@ export interface GameSession {
   roundResults: RoundResult[];
   eliminatedPlayerIds: string[];
   winner?: Winner;
+  roomCode?: string;
+  displayNames?: Record<string, string>;
+  _tiebreakRetry?: boolean;
+  _tiebreakCandidates?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -110,6 +115,7 @@ export interface PublicGameState {
   mode: GameMode;
   playerId: string;
   yourWord: string;
+  topic?: string;
   status: GameStatus;
   round: number;
   currentTurnPlayerId?: string;
@@ -121,6 +127,8 @@ export interface PublicGameState {
   phase: PhaseInfo;
   latestEvent?: ChatMessage;
   winner?: Winner;
+  _tiebreakRetry?: boolean;
+  _tiebreakCandidates?: string[];
 }
 
 export interface GameResult {

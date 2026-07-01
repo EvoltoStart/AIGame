@@ -1,15 +1,24 @@
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
 import type { GameController } from "../controllers/game.controller";
 
-export function createGameRouter(controller: GameController): Router {
+export function createGameRouter(
+  controller: GameController,
+  authMiddleware?: RequestHandler
+): Router {
   const router = Router();
 
   router.post("/game/create", controller.create);
-  router.get("/game/:gameId", controller.get);
-  router.post("/game/:gameId/speech", controller.speech);
-  router.post("/game/:gameId/discussion", controller.discussion);
-  router.post("/game/:gameId/vote", controller.vote);
-  router.get("/game/:gameId/result", controller.result);
+
+  const auth = authMiddleware ?? passThrough;
+  router.get("/game/:gameId", auth, controller.get);
+  router.post("/game/:gameId/speech", auth, controller.speech);
+  router.post("/game/:gameId/discussion", auth, controller.discussion);
+  router.post("/game/:gameId/vote", auth, controller.vote);
+  router.post("/game/:gameId/start", auth, controller.start);
+  router.get("/game/:gameId/result", auth, controller.result);
 
   return router;
 }
+
+const passThrough: RequestHandler = (_req, _res, next) => next();
+

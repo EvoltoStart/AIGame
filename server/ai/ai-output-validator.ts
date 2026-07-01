@@ -64,12 +64,33 @@ export function containsForbiddenWord(content: string, words: string[]): boolean
 
 export function cleanAIText(content: string): string {
   return content
+    // Remove thinking/reasoning XML blocks (various formats)
+    .replace(/<thinking>[\s\S]*?<\/thinking>/gi, "")
+    .replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, "")
+    .replace(/<thought>[\s\S]*?<\/thought>/gi, "")
+    .replace(/<analysis>[\s\S]*?<\/analysis>/gi, "")
+    // Remove markdown code blocks
     .replace(/^```(?:json|text)?\s*/i, "")
     .replace(/```$/g, "")
-    .replace(/^(AI\s*\d+|玩家|我方|发言|回复)[:：\s]*/i, "")
+    // Remove role prefixes
+    .replace(/^(AI\s*\d+|玩家|我方|发言|回复|助手|assistant)[：: \t]*/gim, "")
+    // Filter out analysis/thinking lines
+    .split("\n")
+    .filter(line => {
+      const t = line.trim();
+      if (!t) return false;
+      // English thinking patterns
+      if (/^(Let me|I need|I should|First,|Then,|The user|Based on|Looking at|Analyzing|This is|My response)/i.test(t)) return false;
+      // Chinese thinking patterns (be specific, don't over-filter)
+      if (/^(我需要|让我来分析|根据记录|综合来看|分析一下[:：]|思考[:：]|推理[:：]|第一步|第二步)/.test(t)) return false;
+      return true;
+    })
+    .join(" ")
+    // Normalize whitespace
     .replace(/\s+/g, " ")
     .trim()
-    .replace(/^["“”]+|["“”]+$/g, "")
+    // Remove surrounding quotes (ASCII and smart)
+    .replace(/^["“”‘’]+|["“”‘’]+$/g, "")
     .trim()
     .slice(0, 96);
 }

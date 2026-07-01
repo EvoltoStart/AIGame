@@ -5,4 +5,5 @@ export interface AIProvider {
   generateDiscussion(input: AIDiscussionInput): Promise<string>;
   generateVote(input: AIVoteInput): Promise<string>;
   generateHumanLikeSpeech?(input: AIHumanLikeSpeechInput): Promise<string>;
+  generateTopic?(): Promise<string>;
 }

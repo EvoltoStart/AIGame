@@ -10,7 +10,7 @@ import type {
   Vote,
   Winner
 } from "../../shared/game-types";
-import { getHumanPlayer } from "../domain/game-engine";
+import { getHumanPlayer, getPlayer } from "../domain/game-engine";
 
 const undercoverAvatars: Record<string, { title: string; face: string; accent: string }> = {
   human_1: { title: "街头侦探", face: "human", accent: "#27f5ff" },
@@ -26,26 +26,33 @@ const whoIsAIAvatarPool: Array<{ title: string; face: string; accent: string }> 
   { title: "圆桌玩家", face: "mask", accent: "#7cff6b" }
 ];
 
-export function serializePublicGame(game: GameSession): PublicGameState {
-  const human = getHumanPlayer(game);
+export function serializePublicGame(game: GameSession, requestingPlayerId?: string): PublicGameState {
+  const player = requestingPlayerId ? getPlayer(game, requestingPlayerId) : getHumanPlayer(game);
   const messages = buildMessages(game);
 
   return {
     gameId: game.id,
     mode: game.mode,
-    playerId: human.id,
-    yourWord: game.mode === "who_is_ai" ? "找出隐藏的 AI" : human.word,
+    playerId: player.id,
+    yourWord: game.mode === "who_is_ai"
+      ? (game.players.filter(p => p.type === "ai").length > 0
+        ? `找出 ${game.players.filter(p => p.type === "ai").length} 个隐藏 AI`
+        : `找出隐藏的 AI`)
+      : player.word,
+    topic: game.topic,
     status: game.status,
     round: game.round,
     currentTurnPlayerId: game.currentTurnPlayerId,
     currentVotePlayerId: game.currentVotePlayerId,
-    players: game.players.map((player, index) => toPublicPlayer(game, player, index)),
+    players: game.players.map((p, index) => toPublicPlayer(game, p, index)),
     messages,
     votes: game.votes,
     roundResults: game.roundResults,
-    phase: getPhaseInfo(game),
+    phase: getPhaseInfo(game, requestingPlayerId),
     latestEvent: messages.at(-1),
-    winner: game.winner
+    winner: game.winner,
+    _tiebreakRetry: game._tiebreakRetry,
+    _tiebreakCandidates: game._tiebreakCandidates
   };
 }
 
@@ -70,7 +77,7 @@ function toPublicPlayer(game: GameSession, player: Player, index: number): Publi
   const avatar = getPlayerAvatar(game, player, index, publicType);
   return {
     id: player.id,
-    name: player.name,
+    name: game.mode === "who_is_ai" && game.status !== "ended" && player.id === game.aiPlayerId ? player.name : player.name,
     type: publicType,
     alive: player.alive,
     seat: index,
@@ -107,10 +114,15 @@ function shuffleWithSeed<T>(items: T[], seed: string): T[] {
 }
 
 function toResultPlayer(game: GameSession, player: Player, index: number): ResultPlayer {
+  const displayName = game.displayNames?.[player.id] ?? player.name;
+  const publicPlayer = toPublicPlayer({ ...game, status: "ended" }, player, index);
   return {
-    ...toPublicPlayer({ ...game, status: "ended" }, player, index),
+    ...publicPlayer,
+    name: displayName,
     role: player.role,
-    word: game.mode === "who_is_ai" ? (player.id === game.aiPlayerId ? "AI" : "真人") : player.word
+    word: game.mode === "who_is_ai"
+      ? (player.type === "ai" ? "隐藏 AI" : "真人玩家")
+      : player.word
   };
 }
 
@@ -141,8 +153,8 @@ function buildMessages(game: GameSession): ChatMessage[] {
     id: result.id,
     type: "system",
     content: game.mode === "who_is_ai"
-      ? `投票结果锁定 ${result.eliminatedPlayerName}。`
-      : `${result.eliminatedPlayerName} 已出局，身份暂不公开。${result.isTieBroken ? "本轮平票后随机淘汰。" : ""}`,
+      ? `投票结果锁定 ${result.eliminatedPlayerName}。票数: ${formatVoteCounts(result.voteCounts, playerNameById)}${result.isTieBroken ? "（平票随机选定）" : ""}`
+      : `${result.eliminatedPlayerName} 已出局，身份暂不公开。票数: ${formatVoteCounts(result.voteCounts, playerNameById)}${result.isTieBroken ? "（平票随机淘汰）" : ""}`,
     round: result.round,
     createdAt: result.createdAt
   }));
@@ -180,23 +192,54 @@ function voteToMessage(vote: Vote, playerNameById: Map<string, string>): ChatMes
   };
 }
 
-function getPhaseInfo(game: GameSession) {
+function getPhaseInfo(game: GameSession, requestingPlayerId?: string) {
+  if (game.status === "preparing") {
+    const humanCount = game.players.filter((p) => p.type === "human" && !p.id.endsWith("_ai")).length;
+    return {
+      title: "等待玩家",
+      actionLabel: "等待中",
+      helperText: `已加入 ${Math.min(humanCount, 3)}/3 人，房主可在满员后开始游戏。`
+    };
+  }
+
   if (game.mode === "who_is_ai") {
-    if (game.status === "speaking") {
-      const player = game.players.find((item) => item.id === game.currentTurnPlayerId);
+    if (game._tiebreakRetry) {
+      const names = (game._tiebreakCandidates ?? []).map(id => game.players.find(p => p.id === id)?.name ?? id).join("、");
       return {
-        title: "谁是 AI 发言",
+        title: "平票加时",
         actionLabel: "提交发言",
-        helperText: player ? `轮到 ${player.name} 发言，像真人聊天一样说点什么。` : "所有玩家已发言，准备投票。"
+        helperText: `平票! ${names} 票数相同，简短讨论后重新投票。`
+      };
+    }
+
+    if (game.status === "speaking" || game.status === "questioning") {
+      const player = game.players.find((item) => item.id === game.currentTurnPlayerId);
+      const isMe = requestingPlayerId != null && requestingPlayerId === game.currentTurnPlayerId;
+      const isQuestioning = game.status === "questioning";
+      return {
+        title: isQuestioning ? "追问复盘" : "围绕话题发言",
+        actionLabel: isMe ? "提交发言" : "等待中",
+        helperText: player
+          ? isMe
+            ? isQuestioning
+              ? "轮到你了，根据前面的发言补充、质疑或澄清。"
+              : "轮到你了，围绕本局话题自然回答。"
+            : `轮到 ${player.name} 发言，这不是你的回合。`
+          : "所有玩家已发言，准备投票。"
       };
     }
 
     if (game.status === "voting") {
       const player = game.players.find((item) => item.id === game.currentVotePlayerId);
+      const isMe = requestingPlayerId != null && requestingPlayerId === game.currentVotePlayerId;
       return {
         title: "投出隐藏 AI",
-        actionLabel: "锁定投票",
-        helperText: player ? `轮到 ${player.name} 投票，选择你觉得最像 AI 的玩家。` : "正在结算投票。"
+        actionLabel: isMe ? "锁定投票" : "等待中",
+        helperText: player
+          ? isMe
+            ? "轮到你了，选择你觉得最像 AI 的玩家。"
+            : `轮到 ${player.name} 投票，这不是你的回合。`
+          : "正在结算投票。"
       };
     }
 
@@ -240,6 +283,13 @@ function getUndercoverPhaseInfo(status: GameStatus, round: number) {
     actionLabel: "再来一局",
     helperText: "身份和词牌已经公开，可以复盘每个人的发言。"
   };
+}
+
+function formatVoteCounts(voteCounts: Record<string, number>, nameById: Map<string, string>): string {
+  return Object.entries(voteCounts)
+    .sort(([, a], [, b]) => b - a)
+    .map(([id, count]) => `${nameById.get(id) ?? id}(${count}票)`)
+    .join("、");
 }
 
 function getEndMessage(winner: Winner, game: GameSession): string {

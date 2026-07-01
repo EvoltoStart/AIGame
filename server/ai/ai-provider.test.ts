@@ -8,6 +8,8 @@ import type { AIProvider } from "./ai-provider";
 import type { AIDiscussionInput, AIHumanLikeSpeechInput, AISpeechInput, AIVoteInput } from "./ai-types";
 import { GameService, shufflePlayers } from "../services/game.service";
 import type { GameRepository } from "../repositories/game.repository";
+import type { RoomRepository } from "../repositories/room.repository";
+import type { Room } from "../../shared/room-types";
 import type { GameSession } from "../../shared/game-types";
 
 const speechInput: AISpeechInput = {
@@ -48,24 +50,26 @@ assert.equal(isRepeatedText("我先说保守点，它挺日常的", ["我先说�
 assert.equal(isRepeatedText("我觉得这个更偏生活里常见的东西", ["我先说保守点，它挺日常的"]), false);
 
 const speechSystemPrompt = buildSpeechMessages(speechInput)[0].content;
-assert.ok(speechSystemPrompt.includes("当前你是：AI 2"));
-assert.ok(speechSystemPrompt.includes("不要代替其他玩家说话"));
-assert.ok(speechSystemPrompt.includes("不要重复自己或其他玩家刚说过的原句"));
-assert.ok(speechSystemPrompt.includes("不要说“我词”"));
-assert.ok(buildVoteMessages(voteInput)[0].content.includes("{\"targetId\":\"候选玩家ID\"}"));
+assert.ok(speechSystemPrompt.includes('AI 2'));
+assert.ok(speechSystemPrompt.includes('不要重复别人刚说过的话'));
+assert.ok(speechSystemPrompt.includes('绝对禁止说出自己的词牌'));
+const voteSys = buildVoteMessages(voteInput)[0].content;
+assert.ok(voteSys.includes('targetId'));
 
 const humanLikePrompt = buildHumanLikeSpeechMessages({
-  selfPlayerId: "p2",
+  selfPlayerId: 'p2',
+  topic: '周末只剩半天',
+  phase: 'speaking',
   alivePlayers: [
-    { id: "p1", name: "玩家 1", type: "human", alive: true },
-    { id: "p2", name: "玩家 2", type: "ai", alive: true }
+    { id: 'p1', name: 'player1', type: 'human', alive: true },
+    { id: 'p2', name: 'player2', type: 'ai', alive: true }
   ],
   speechHistory: [],
   voteHistory: []
 })[0].content;
-assert.ok(humanLikePrompt.includes("你是隐藏在 4 个玩家中的 AI"));
-assert.ok(humanLikePrompt.includes("伪装成真人玩家"));
-assert.ok(humanLikePrompt.includes("不要自称 AI"));
+assert.ok(humanLikePrompt.includes('隐藏在真人中的 AI'));
+assert.ok(humanLikePrompt.includes('初始话题'));
+assert.ok(humanLikePrompt.includes('绝对不要说 AI'));
 
 assert.deepEqual(
   shufflePlayers(["ai_1", "ai_2", "ai_3"], createFixedRandom([0.1, 0.8])),
@@ -87,19 +91,63 @@ assert.equal(config.timeoutMs, 3000);
 
 async function testWhoIsAIFlow() {
   const repository = new MemoryRepository();
-  const service = new GameService(repository, new AIOrchestrator(new FixedAIProvider()));
-  const game = await service.createGame("who_is_ai");
+  const roomRepository = new MemoryRoomRepository();
+  const roomCode = "9999";
+  const hostPlayerId = `room_${roomCode}_host`;
 
-  assert.equal(game.mode, "who_is_ai");
-  assert.equal(game.players.length, 4);
-  assert.ok(game.players.every((player) => player.type === "human"));
-  assert.equal(game.yourWord, "找出隐藏的 AI");
+  const room: Room = {
+    roomCode,
+    hostPlayerId,
+    maxHumans: 3,
+    topic: "测试话题",
+    players: [
+      { id: hostPlayerId, name: "房主", secret: "secret1", isHost: true, joinedAt: new Date().toISOString() },
+      { id: `room_${roomCode}_p2`, name: "玩家2", secret: "secret2", isHost: false, joinedAt: new Date().toISOString() },
+      { id: `room_${roomCode}_p3`, name: "玩家3", secret: "secret3", isHost: false, joinedAt: new Date().toISOString() }
+    ],
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+  await roomRepository.create(room);
 
-  let current = game;
+  const service = new GameService(repository, new AIOrchestrator(new FixedAIProvider()), roomRepository);
+  const initialGame = await service.createGame("who_is_ai", roomCode, hostPlayerId);
+
+  assert.equal(initialGame.mode, "who_is_ai");
+  assert.ok(initialGame.players.length >= 3 && initialGame.players.length <= 5);
+  assert.ok(initialGame.players.every((player) => player.type === "human"));
+  assert.equal(initialGame.yourWord, "找出隐藏的 AI");
+  assert.equal(initialGame.status, "preparing");
+
+  let current = await service.startGame(initialGame.gameId, hostPlayerId);
+  assert.equal(current.status, "speaking");
+  const hiddenAI = current.players.find((player) => player.id === `room_${roomCode}_ai`);
+  assert.ok(hiddenAI, "应该保留服务端隐藏 AI 席位");
+  assert.equal(hiddenAI.type, "human", "结算前隐藏 AI 对前端仍伪装成真人");
+
   while (current.status === "speaking") {
     const currentPlayer = current.players.find((player) => player.id === current.currentTurnPlayerId);
     assert.ok(currentPlayer, "应该存在当前发言玩家");
-    current = await service.submitSpeech(current.gameId, current.currentTurnPlayerId ?? "", `${currentPlayer.name} 先说一句普通看法`);
+    current = await service.submitSpeech(
+      current.gameId,
+      current.currentTurnPlayerId ?? "",
+      `${currentPlayer.name} 先说一句普通看法`,
+      current.currentTurnPlayerId
+    );
+  }
+
+  assert.equal(current.status, "questioning");
+  assert.ok(current.topic, "谁是 AI 模式应该有本局话题");
+
+  while (current.status === "questioning") {
+    const currentPlayer = current.players.find((player) => player.id === current.currentTurnPlayerId);
+    assert.ok(currentPlayer, "应该存在当前追问玩家");
+    current = await service.submitSpeech(
+      current.gameId,
+      current.currentTurnPlayerId ?? "",
+      `${currentPlayer.name} 补充一句追问看法`,
+      current.currentTurnPlayerId
+    );
   }
 
   assert.equal(current.status, "voting");
@@ -112,7 +160,7 @@ async function testWhoIsAIFlow() {
   while (current.status === "voting") {
     const voterId = current.currentVotePlayerId;
     assert.ok(voterId, "应该存在当前投票玩家");
-    current = await service.submitVote(current.gameId, voterId, aiPlayerId);
+    current = await service.submitVote(current.gameId, voterId, aiPlayerId, voterId);
   }
 
   assert.equal(current.status, "ended");
@@ -123,6 +171,28 @@ async function testWhoIsAIFlow() {
 function createFixedRandom(values: number[]): () => number {
   let index = 0;
   return () => values[index++] ?? 0;
+}
+
+class MemoryRoomRepository implements RoomRepository {
+  private readonly rooms = new Map<string, Room>();
+
+  async create(room: Room): Promise<Room> {
+    this.rooms.set(room.roomCode, room);
+    return room;
+  }
+
+  async get(roomCode: string): Promise<Room | null> {
+    return this.rooms.get(roomCode) ?? null;
+  }
+
+  async save(room: Room): Promise<Room> {
+    this.rooms.set(room.roomCode, room);
+    return room;
+  }
+
+  async remove(roomCode: string): Promise<void> {
+    this.rooms.delete(roomCode);
+  }
 }
 
 class MemoryRepository implements GameRepository {

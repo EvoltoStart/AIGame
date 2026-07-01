@@ -9,6 +9,7 @@ import {
   advanceWhoIsAITurn,
   advanceWhoIsAIVoteTurn,
   createGameSession,
+  createWhoIsAISession,
   GameRuleError,
   getAlivePlayers,
   getHumanPlayer,
@@ -17,39 +18,133 @@ import {
   getWhoIsAIHumanPlayers,
   moveToDiscussionIfRoundSpeechesComplete,
   moveToVotingIfRoundDiscussionsComplete,
-  resolveRoundVotes
+  resolveRoundVotes,
+  startWhoIsAIGame
 } from "../domain/game-engine";
 import { getSpeechIntensity } from "../domain/speech-intensity";
 import type { GameRepository } from "../repositories/game.repository";
+import type { RoomRepository } from "../repositories/room.repository";
 import { serializePublicGame, serializeResult } from "../serializers/public-game.serializer";
 
 export class GameService {
   constructor(
     private readonly repository: GameRepository,
-    private readonly ai: AIOrchestrator
+    private readonly ai: AIOrchestrator,
+    private readonly roomRepository: RoomRepository
   ) {}
 
-  async createGame(mode: GameMode = "undercover"): Promise<PublicGameState> {
-    const game = createGameSession(mode);
+  async createPreparingGame(roomCode: string, playerSlots: Array<{ id: string; name: string }>, topic?: string): Promise<PublicGameState> {
+    const players: Player[] = playerSlots.map((slot) => ({
+      id: slot.id,
+      name: slot.name,
+      type: "human",
+      role: "civilian",
+      word: "",
+      alive: true
+    }));
+
+    const game = createWhoIsAISession(players);
+    game.roomCode = roomCode;
+    if (topic) game.topic = topic;
     await this.repository.create(game);
+    return serializePublicGame(game, playerSlots[0].id);
+  }
+
+  async updateGameTopic(gameId: string, topic: string): Promise<void> {
+    const game = await this.requireGame(gameId);
+    game.topic = topic;
+    await this.repository.save(game);
+  }
+
+  async updatePlayerName(gameId: string, playerId: string, name: string): Promise<void> {
+    const game = await this.requireGame(gameId);
+    if (game.status !== "preparing") return;
+    const player = game.players.find((p) => p.id === playerId);
+    if (!player) return;
+    player.name = name;
+    await this.repository.save(game);
+  }
+
+  async generateTopic(): Promise<string> {
+    try {
+      const topic = await this.ai.generateTopic();
+      const cleaned = topic.replace(/["""]/g, "").trim().slice(0, 40);
+      return cleaned || "如果周末只剩半天，你会怎么安排？";
+    } catch {
+      return "如果周末只剩半天，你会怎么安排？";
+    }
+  }
+
+  async startGame(gameId: string, hostPlayerId: string): Promise<PublicGameState> {
+    const game = await this.requireGame(gameId);
+    if (game.mode !== "who_is_ai") {
+      throw new GameRuleError("只有谁是 AI 模式需要房主开始。");
+    }
+
+    const room = game.roomCode ? await this.roomRepository.get(game.roomCode) : null;
+    if (!room) throw new GameRuleError("房间不存在。");
+    if (room.hostPlayerId !== hostPlayerId) {
+      throw new GameRuleError("只有房主可以开始游戏。");
+    }
+    const minHumans = 2;
+    if (room.players.length < minHumans) {
+      throw new GameRuleError(`至少需要 ${minHumans} 名真人玩家。`);
+    }
+    if (room.players.length < room.maxHumans) {
+      throw new GameRuleError(`还需要 ${room.maxHumans - room.players.length} 名真人玩家加入。`);
+    }
+
+    syncRoomPlayersIntoPreparingGame(game, room.players.map((p) => ({ id: p.id, name: p.name })));
+    startWhoIsAIGame(game);
     await this.autoAdvanceWhoIsAI(game);
     await this.repository.save(game);
+    return serializePublicGame(game, hostPlayerId);
+  }
+
+  async createGame(mode: GameMode = "undercover", roomCode?: string, hostPlayerId?: string): Promise<PublicGameState> {
+    if (mode === "who_is_ai") {
+      if (!roomCode || !hostPlayerId) {
+        throw new GameRuleError("谁是 AI 模式需要房间码和房主 ID。");
+      }
+
+      const room = await this.roomRepository.get(roomCode);
+      if (!room) throw new GameRuleError("房间不存在。");
+      if (room.hostPlayerId !== hostPlayerId) throw new GameRuleError("只有房主可以开始游戏。");
+      if (!room.gameId) {
+        const preparingGame = await this.createPreparingGame(roomCode, buildPreparingSlots(roomCode, room.players));
+        room.gameId = preparingGame.gameId;
+        await this.roomRepository.save(room);
+        return preparingGame;
+      }
+
+      const existingGame = await this.repository.get(room.gameId);
+      if (existingGame?.status === "preparing") {
+        return serializePublicGame(existingGame, hostPlayerId);
+      }
+
+      return this.startGame(room.gameId, hostPlayerId);
+    }
+
+    const game = createGameSession(mode);
+    await this.repository.create(game);
     return serializePublicGame(game);
   }
 
-  async getGame(gameId: string): Promise<PublicGameState> {
+  async getGame(gameId: string, requestingPlayerId?: string): Promise<PublicGameState> {
     const game = await this.requireGame(gameId);
-    return serializePublicGame(game);
+    return serializePublicGame(game, requestingPlayerId);
   }
 
-  async submitSpeech(gameId: string, playerId: string, content: string): Promise<PublicGameState> {
+  async submitSpeech(gameId: string, playerId: string, content: string, requestingPlayerId?: string): Promise<PublicGameState> {
     const game = await this.requireGame(gameId);
+    ensureSamePlayer(playerId, requestingPlayerId);
     const player = getPlayer(game, playerId);
     if (player.type !== "human") {
       throw new GameRuleError("只能提交真人玩家发言。");
     }
 
-    const error = validatePlayerText(content, [game.civilianWord, game.undercoverWord], getSpeechIntensity(game.round));
+    const forbiddenWords = game.mode === "who_is_ai" ? [] : [game.civilianWord, game.undercoverWord];
+    const error = validatePlayerText(content, forbiddenWords, getSpeechIntensity(game.round));
     if (error) throw new GameRuleError(error);
 
     addSpeech(game, playerId, content);
@@ -58,23 +153,32 @@ export class GameService {
       advanceWhoIsAITurn(game);
       await this.autoAdvanceWhoIsAI(game);
       await this.repository.save(game);
-      return serializePublicGame(game);
+      return serializePublicGame(game, requestingPlayerId);
     }
 
-    for (const aiPlayer of getPendingAIPlayers(game, "speech")) {
-      const aiSpeech = await this.ai.generateSpeech(game, aiPlayer);
-      addSpeech(game, aiPlayer.id, aiSpeech);
+    const pendingSpeakers = getPendingAIPlayers(game, "speech");
+    if (pendingSpeakers.length > 0) {
+      const speechResults = await Promise.all(
+        pendingSpeakers.map(async (aiPlayer) => ({
+          aiPlayer,
+          speech: await this.ai.generateSpeech(game, aiPlayer)
+        }))
+      );
+      for (const { aiPlayer, speech } of speechResults) {
+        addSpeech(game, aiPlayer.id, speech);
+      }
     }
 
     moveToDiscussionIfRoundSpeechesComplete(game);
     await this.repository.save(game);
-    return serializePublicGame(game);
+    return serializePublicGame(game, requestingPlayerId);
   }
 
-  async submitDiscussion(gameId: string, playerId: string, content: string): Promise<PublicGameState> {
+  async submitDiscussion(gameId: string, playerId: string, content: string, requestingPlayerId?: string): Promise<PublicGameState> {
     const game = await this.requireGame(gameId);
+    ensureSamePlayer(playerId, requestingPlayerId);
     if (game.mode === "who_is_ai") {
-      throw new GameRuleError("谁是 AI 模式没有讨论阶段。");
+      throw new GameRuleError("谁是 AI 模式没有传统讨论阶段。");
     }
 
     const player = getPlayer(game, playerId);
@@ -87,18 +191,27 @@ export class GameService {
 
     addDiscussion(game, playerId, content);
 
-    for (const aiPlayer of getPendingAIPlayers(game, "discussion")) {
-      const aiDiscussion = await this.ai.generateDiscussion(game, aiPlayer, content);
-      addDiscussion(game, aiPlayer.id, aiDiscussion);
+    const pendingDiscussers = getPendingAIPlayers(game, "discussion");
+    if (pendingDiscussers.length > 0) {
+      const discResults = await Promise.all(
+        pendingDiscussers.map(async (aiPlayer) => ({
+          aiPlayer,
+          discussion: await this.ai.generateDiscussion(game, aiPlayer, content)
+        }))
+      );
+      for (const { aiPlayer, discussion } of discResults) {
+        addDiscussion(game, aiPlayer.id, discussion);
+      }
     }
 
     moveToVotingIfRoundDiscussionsComplete(game);
     await this.repository.save(game);
-    return serializePublicGame(game);
+    return serializePublicGame(game, requestingPlayerId);
   }
 
-  async submitVote(gameId: string, voterId: string, targetId: string): Promise<PublicGameState> {
+  async submitVote(gameId: string, voterId: string, targetId: string, requestingPlayerId?: string): Promise<PublicGameState> {
     const game = await this.requireGame(gameId);
+    ensureSamePlayer(voterId, requestingPlayerId);
     const voter = getPlayer(game, voterId);
     if (voter.type !== "human") {
       throw new GameRuleError("只能提交真人玩家投票。");
@@ -113,38 +226,38 @@ export class GameService {
       );
 
       if (allHumansVoted) {
-        const aiPlayer = game.players.find((p) => p.id === game.aiPlayerId);
-        if (aiPlayer) {
-          try {
-            const aiTargetId = await this.ai.generateVote(game, aiPlayer);
-            const validTarget = getAlivePlayers(game).find((p) => p.id === aiTargetId && p.id !== aiPlayer.id);
-            if (validTarget) {
-              addVote(game, aiPlayer.id, validTarget.id);
-            }
-          } catch {
-            const fallbackTarget = getAlivePlayers(game).find((p) => p.id !== aiPlayer.id);
-            if (fallbackTarget) {
-              addVote(game, aiPlayer.id, fallbackTarget.id);
-            }
-          }
-        }
+        await this.addHiddenAIVote(game);
       }
 
       advanceWhoIsAIVoteTurn(game);
+
+      // If game continues to next round, auto-advance AI turns
+      if (game.status === "speaking") {
+        await this.autoAdvanceWhoIsAI(game);
+      }
+
       await this.repository.save(game);
-      return serializePublicGame(game);
+      return serializePublicGame(game, requestingPlayerId);
     }
 
-    for (const aiPlayer of getPendingAIPlayers(game, "vote")) {
-      const aiTargetId = await this.ai.generateVote(game, aiPlayer);
-      addVote(game, aiPlayer.id, aiTargetId);
+    const pendingVoters = getPendingAIPlayers(game, "vote");
+    if (pendingVoters.length > 0) {
+      const voteResults = await Promise.all(
+        pendingVoters.map(async (aiPlayer) => ({
+          aiPlayer,
+          targetId: await this.ai.generateVote(game, aiPlayer)
+        }))
+      );
+      for (const { aiPlayer, targetId } of voteResults) {
+        addVote(game, aiPlayer.id, targetId);
+      }
     }
 
     resolveRoundVotes(game);
     advanceAfterVoteResolution(game);
     await this.autoCompleteIfHumanEliminated(game);
     await this.repository.save(game);
-    return serializePublicGame(game);
+    return serializePublicGame(game, requestingPlayerId);
   }
 
   async getResult(gameId: string): Promise<GameResult> {
@@ -157,19 +270,69 @@ export class GameService {
     if (!game) {
       throw new GameRuleError("游戏不存在。");
     }
-
-    getHumanPlayer(game);
+    if (game.players.length === 0) {
+      throw new GameRuleError("游戏没有玩家。");
+    }
     return game;
   }
 
+  private async addHiddenAIVote(game: GameSession): Promise<void> {
+    const aiPlayers = game.players.filter(p => p.type === "ai" && p.alive &&
+      !game.votes.some(v => v.round === game.round && v.voterId === p.id));
+
+    if (aiPlayers.length === 0) return;
+
+    // Each AI votes independently in parallel
+    const results = await Promise.all(
+      aiPlayers.map(async (aiPlayer) => {
+        try {
+          const targetId = await this.ai.generateVote(game, aiPlayer);
+          return { aiPlayer, targetId };
+        } catch {
+          return { aiPlayer, targetId: "" };
+        }
+      })
+    );
+
+    for (const { aiPlayer, targetId } of results) {
+      const validTarget = getAlivePlayers(game).find(
+        (p) => p.id === targetId && p.id !== aiPlayer.id
+      );
+      if (validTarget) {
+        addVote(game, aiPlayer.id, validTarget.id);
+      } else {
+        const fallback = getAlivePlayers(game).find(p => p.id !== aiPlayer.id);
+        if (fallback) addVote(game, aiPlayer.id, fallback.id);
+      }
+    }
+  }
+
   private async autoAdvanceWhoIsAI(game: GameSession): Promise<void> {
-    while (game.mode === "who_is_ai" && game.status === "speaking") {
+    while (game.mode === "who_is_ai" && (game.status === "speaking" || game.status === "questioning")) {
       const current = game.currentTurnPlayerId ? getPlayer(game, game.currentTurnPlayerId) : getNextPendingSpeaker(game);
       if (!current || current.type !== "ai") return;
 
-      const aiSpeech = await this.ai.generateHumanLikeSpeech(game, current);
-      addSpeech(game, current.id, aiSpeech);
-      advanceWhoIsAITurn(game);
+      // Find all pending AI players who haven't spoken this round (in player order)
+      const allPendingAIs = getAlivePlayers(game)
+        .filter(p => p.type === "ai" && !game.speeches.some(
+          s => s.round === game.round && s.playerId === p.id
+        ));
+
+      if (allPendingAIs.length === 0) return;
+
+      // Generate all AI speeches in parallel — each AI is an independent player
+      const results = await Promise.all(
+        allPendingAIs.map(async (aiPlayer) => ({
+          aiPlayer,
+          speech: await this.ai.generateHumanLikeSpeech(game, aiPlayer)
+        }))
+      );
+
+      // Add speeches in player order to maintain turn sequence
+      for (const { aiPlayer, speech } of results) {
+        addSpeech(game, aiPlayer.id, speech);
+        advanceWhoIsAITurn(game);
+      }
     }
   }
 
@@ -205,6 +368,33 @@ export class GameService {
 }
 
 type PendingAction = "speech" | "discussion" | "vote";
+
+function syncRoomPlayersIntoPreparingGame(game: GameSession, roomPlayers: Array<{ id: string; name: string }>): void {
+  for (const roomPlayer of roomPlayers) {
+    const target = game.players.find(p => p.id === roomPlayer.id);
+    if (target) {
+      target.name = roomPlayer.name;
+      target.type = "human";
+    }
+  }
+}
+
+function buildPreparingSlots(roomCode: string, roomPlayers: Array<{ id: string; name: string }>): Array<{ id: string; name: string }> {
+  const slots: Array<{ id: string; name: string }> = [];
+  // Human slots
+  for (let i = 0; i < 4; i += 1) {
+    slots.push(roomPlayers[i] ?? { id: `room_${roomCode}_p${i + 1}`, name: `玩家 ${i + 1}` });
+  }
+  // AI slot
+  slots.push({ id: `room_${roomCode}_ai`, name: "隐藏玩家" });
+  return slots;
+}
+
+function ensureSamePlayer(actionPlayerId: string, requestingPlayerId?: string): void {
+  if (requestingPlayerId && actionPlayerId !== requestingPlayerId) {
+    throw new GameRuleError("不能代替其他玩家操作。");
+  }
+}
 
 function getPendingAIPlayers(game: GameSession, action: PendingAction): Player[] {
   const aliveAIPlayers = getAlivePlayers(game).filter((player) => player.type === "ai");
