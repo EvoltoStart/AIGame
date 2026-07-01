@@ -5,10 +5,9 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="88d1764e-54b8-4c57-afcb-0056a4490d31" name="更改" comment="">
-      <change beforePath="$PROJECT_DIR$/server/controllers/game.controller.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/controllers/game.controller.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/server/routes/game.routes.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/routes/game.routes.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/GAME_RULES.md" beforeDir="false" afterPath="$PROJECT_DIR$/GAME_RULES.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/server/domain/game-engine.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/domain/game-engine.ts" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/server/services/game.service.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/services/game.service.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/api/game-api.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/api/game-api.ts" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/src/ui/App.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/ui/App.tsx" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
