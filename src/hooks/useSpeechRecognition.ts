@@ -49,11 +49,12 @@ function getSpeechRecognition(): SpeechRecognitionConstructor | null {
 
 function getSpeechErrorMessage(error: string): string {
   if (error === "not-allowed" || error === "service-not-allowed") {
-    return "麦克风权限被拒绝，请允许后重试";
+    return "麦克风权限被拒绝，请点击地址栏左侧锁图标允许麦克风";
   }
   if (error === "no-speech") return "没听清楚，再说一次或手动输入";
   if (error === "audio-capture") return "没有检测到可用麦克风";
-  if (error === "network") return "浏览器语音服务不可用，可换 Chrome/Edge 或后续接入后端 ASR";
+  if (error === "network") return "语音识别网络错误，请重试";
+  if (error === "security" || error === "not-allowed") return "需要 HTTPS 或 Chrome 安全标记，请检查设置";
   return "语音识别失败，请重试或手动输入";
 }
 
@@ -66,9 +67,6 @@ export function useSpeechRecognition(options: {
   const onTranscriptRef = useRef(onTranscript);
   const [supported] = useState(() => {
     if (typeof window === "undefined" || typeof navigator === "undefined") return false;
-    // Web Speech API requires secure context (HTTPS or localhost)
-    if (!window.isSecureContext) return false;
-    if (!navigator.mediaDevices?.getUserMedia) return false;
     return true;
   });
   const [listening, setListening] = useState(false);

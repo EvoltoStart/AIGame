@@ -1,6 +1,7 @@
 import cors from "cors";
 import express from "express";
-import { existsSync } from "node:fs";
+import { createServer as createHttpsServer } from "node:https";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadAIConfig } from "./ai/ai-config";
@@ -53,6 +54,20 @@ if (existsSync(distPath)) {
 app.use(handleError);
 
 app.listen(port, "0.0.0.0", () => {
-  console.log(`Server listening at http://0.0.0.0:${port}`);
+  console.log(`HTTP server listening at http://0.0.0.0:${port}`);
   console.log(`AI provider: ${aiConfig.provider}`);
 });
+
+// Optional HTTPS on port 8443 if TLS cert mounted at /certs
+const certDir = "/certs";
+const certPath = resolve(certDir, "tls.crt");
+const keyPath = resolve(certDir, "tls.key");
+if (existsSync(certPath) && existsSync(keyPath)) {
+  const httpsServer = createHttpsServer(
+    { cert: readFileSync(certPath), key: readFileSync(keyPath) },
+    app
+  );
+  httpsServer.listen(8443, "0.0.0.0", () => {
+    console.log("HTTPS server listening at https://0.0.0.0:8443");
+  });
+}
