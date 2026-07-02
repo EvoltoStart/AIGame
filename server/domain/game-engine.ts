@@ -439,11 +439,15 @@ export function resolveWhoIsAIVotes(game: GameSession): RoundResult {
   const voteCounts = countVotes(roundVotes);
   const entries = Object.entries(voteCounts);
   if (entries.length === 0) {
-    game.status = "ended";
-    game.winner = "ai";
+    delete game._tiebreakRetry;
+    delete game._tiebreakCandidates;
+    delete game._tiebreakCount;
+    game.round += 1;
+    game.status = "speaking";
+    game.currentTurnPlayerId = getAlivePlayers(game)[0]?.id;
     game.currentVotePlayerId = undefined;
     const fallbackResult: RoundResult = {
-      id: createId("round"), round: game.round,
+      id: createId("round"), round: game.round - 1,
       eliminatedPlayerId: "",
       eliminatedPlayerName: "",
       voteCounts, isTieBroken: false,

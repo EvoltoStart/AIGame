@@ -1,4 +1,5 @@
 import type { AIDiscussionInput, AIHumanLikeSpeechInput, AISpeechInput, AIVoteInput } from "./ai-types";
+import { ABSTAIN_TARGET_ID } from "../../shared/game-types";
 import type { OpenAIModelConfig } from "./ai-config";
 import type { AIProvider } from "./ai-provider";
 import {
@@ -136,11 +137,25 @@ export class OpenAICompatibleProvider implements AIProvider {
 
 export function parseVoteTargetId(content: string): string {
   const trimmed = content.trim();
+  const normalized = trimmed.toLowerCase();
+  if (
+    trimmed === ABSTAIN_TARGET_ID ||
+    normalized === "abstain" ||
+    normalized.includes("弃票") ||
+    normalized.includes("不投") ||
+    normalized.includes("pass")
+  ) {
+    return ABSTAIN_TARGET_ID;
+  }
 
   try {
     const parsed = JSON.parse(trimmed) as { targetId?: unknown };
     if (typeof parsed.targetId === "string") {
-      return parsed.targetId.trim();
+      const targetId = parsed.targetId.trim();
+      if (targetId === ABSTAIN_TARGET_ID || targetId.toLowerCase() === "abstain") {
+        return ABSTAIN_TARGET_ID;
+      }
+      return targetId;
     }
   } catch {
     // 兼容模型偶尔没有严格返回 JSON 的情况，后续仍会由 Orchestrator 校验候选 ID。

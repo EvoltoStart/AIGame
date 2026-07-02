@@ -10,7 +10,7 @@ const undercoverRules = [
   "每次发言都必须围绕自己拿到的那个东西做描述，可以说场景、用途、触感、气味、习惯、价格、频率、相关人群，但不能说出词牌。",
   "只输出一行台词。不要解释、复盘、列点、加引号或前缀。",
   "说话像真人: 短句、口语、可以犹豫或试探, 不要太正式。",
-  "如果前面有人说得很具体, 可以质疑; 如果有人说得很模糊, 可以追问。",
+  "讨论阶段才可以质疑或追问别人；发言阶段只能描述自己手里物品的特征。",
   "不要重复别人刚说过的话, 换角度或推进话题。"
 ].join("\n");
 
@@ -28,8 +28,16 @@ const clueFreshnessRules = [
   "- 你发言前必须先看公开时间线里别人已经说过的物品特征。",
   "- 已经说过的特征不能再说，包括同义改写也不行。例如别人说过常见/日常，你不要再说普通/生活里常碰到。",
   "- 已经出现过的维度也要尽量避开: 用途、场景、触感、气味、外观颜色、大小形状、价格、频率、使用人群、购买方式、习惯。",
-  "- 如果前面的人已经把某个维度说过了，你这句就换另一个维度；实在不好换，就评价对方发言太实/太空/改口，而不是重复线索。",
+  "- 如果前面的人已经把某个维度说过了，你这句就换另一个维度，不要重复线索。",
   "- 不要把别人的线索复制后加一句“我也觉得”。附和可以，但必须补一个新的、未出现过的角度。"
+].join("\n");
+
+const undercoverSpeechOnlyRules = [
+  "- 当前是《谁是卧底》的发言阶段，只能描述自己手里物品的特征。",
+  "- 禁止质疑别人、怀疑别人、点名别人、反问别人、评价别人说得太实或太空、带票或带节奏。",
+  "- 禁止出现“你”“他”“刚才那个人”“上个人”“某人”这类指向其他玩家的表达，除非是在说通用使用人群。",
+  "- 不能回应别人的具体发言，只能换一个还没说过的物品特征维度继续描述。",
+  "- 如果实在没新角度，就说一个更抽象的物品感受、使用习惯、频率或适用场景，仍然不能转去怀疑人。"
 ].join("\n");
 
 const antiLeakRules = [
@@ -67,14 +75,14 @@ const undercoverGoodExamples = [
   "<example situation=\"描述出现频率\">",
   "好回复: 我不是天天碰到，但需要的时候还挺明显。",
   "</example>",
-  "<example situation=\"接别人具体描述\">",
-  "好回复: 你说得有点太实了吧，我反而想再听听别人。",
+  "<example situation=\"前面有人说得具体\">",
+  "好回复: 我换个角度，它更偏某些场景下才会明显用到。",
   "</example>",
   "<example situation=\"别人描述和自己感觉不完全贴\">",
-  "好回复: 也可能是角度不一样吧，我这边更像日常会顺手用到的东西。",
+  "好回复: 从我的感觉看，它更像顺手才会用到的东西。",
   "</example>",
   "<example situation=\"卧底需要顺着场上共性\">",
-  "好回复: 前面说的日常感我能理解，但我觉得它更多是看场景才会用。",
+  "好回复: 它不一定天天出现，但需要的时候存在感挺强。",
   "</example>",
   "<example situation=\"前面已说常见和日常\">",
   "好回复: 我换个角度，它有时候会跟个人习惯有关。",
@@ -82,17 +90,8 @@ const undercoverGoodExamples = [
   "<example situation=\"前面已说用途\">",
   "好回复: 用途先不展开了，我觉得触感这块反而更容易分人。",
   "</example>",
-  "<example situation=\"被怀疑时防守\">",
-  "好回复: 我不是不说细，是第一轮说太满很容易送答案。",
-  "</example>",
-  "<example situation=\"短句试探\">",
-  "好回复: 嗯，这个方向有点怪。",
-  "</example>",
-  "<example situation=\"后期点名\">",
-  "好回复: 我更怀疑刚才那个人，他前后说的场景不太对得上。",
-  "</example>",
-  "<example situation=\"轻微阴阳\">",
-  "好回复: 你这也太会带了吧，先把东西说清楚行不",
+  "<example situation=\"短句描述\">",
+  "好回复: 这个东西有点看个人习惯。",
   "</example>"
 ].join("\n");
 
@@ -105,7 +104,10 @@ const undercoverBadExamples = [
   "差回复: 我发现我拿到的可能跟你们不是一个东西。",
   "差回复: 不是啊，我这个东西根本没有你说的那个特点。",
   "差回复: 我也觉得它挺日常挺常见的。",
-  "差回复: 前面说了用途，那我也说一下用途。"
+  "差回复: 前面说了用途，那我也说一下用途。",
+  "差回复: 你说得有点太实了吧。",
+  "差回复: 我更怀疑刚才那个人。",
+  "差回复: 上个人这个方向有点怪。"
 ].join("\n");
 
 export function buildSpeechMessages(input: AISpeechInput): OpenAIChatMessage[] {
@@ -113,8 +115,8 @@ export function buildSpeechMessages(input: AISpeechInput): OpenAIChatMessage[] {
 
   const prevSpeaker = input.speechHistory.at(-1);
   const reactHint = prevSpeaker && prevSpeaker.playerId !== input.selfPlayerId
-    ? "上个人(" + getSpeakerName(input, prevSpeaker.playerId) + ")说: " + prevSpeaker.content + "。你接他的话，赞同、质疑或换个角度都行。"
-    : "你先说，随便起头。";
+    ? "上一条公开发言是: " + prevSpeaker.content + "。你不能回应或评价它，只能避开其中已说过的特征，换新物品特征描述。"
+    : "你先说，直接给一个物品特征。";
 
   const roleHint = input.role === "undercover"
     ? "你是卧底(词=" + input.word + ")，但你不知道平民词是什么。不要表现出自己发现了差异；描述要模糊、安全、贴近场上共性。"
@@ -131,6 +133,7 @@ export function buildSpeechMessages(input: AISpeechInput): OpenAIChatMessage[] {
         undercoverRules,
         undercoverStrategyRules,
         clueFreshnessRules,
+        undercoverSpeechOnlyRules,
         "你是 " + getSelfName(input) + "。" + roleHint,
         "你主观上是桌上的真人玩家，只关心这局怎么活下来、怎么说服别人。",
         "</role>",
@@ -155,17 +158,14 @@ export function buildSpeechMessages(input: AISpeechInput): OpenAIChatMessage[] {
         "</bad_examples>",
         "<rules>",
         "- 只输出一句玩家台词，不要解释生成思路。",
-        "- 可以短句、犹豫、试探、反问，不要每次都完整分析。",
+        "- 可以短句、犹豫，但不能反问别人，不要每次都完整分析。",
         "- 你的句式要符合自己的表达指纹，不能和其他AI玩家像一个模板。",
-        "- 公开时间线里的每条话都标了说话人和 playerId；回应、怀疑、反问时要根据具体是谁说了什么来接，不要泛泛说“有人”。",
-        "- 如果要点名，只能使用当前场上玩家列表里的名字，禁止使用示例名或编造不存在的名字。",
+        "- 公开时间线只用于避开已经说过的特征；发言阶段不要回应、怀疑、反问或点名任何玩家。",
         "- 这句必须描述你手里那个东西本身，至少包含一个维度: 使用场景、用途、外观/触感/气味、出现频率、相关习惯、购买/使用人群。",
         "- 这个维度必须尽量是本局还没人说过的；不要复用别人刚说过或前几轮说过的类似特征。",
-        "- 可以顺带怀疑别人，但不能只聊谁可疑而不描述物品。",
         "- 可以懒得打字，但必须给出一个物品线索，不能只回空话。",
-        "- 如果你是卧底，优先延续别人已经说过的安全共性，再补自己的模糊线索；不要直接否定别人的描述。",
-        "- 不要因为别人描述不匹配就强行反驳，最多说“角度不一样”“说太死了”“我先不跟这么满”。",
-        mildToxicityRules,
+        "- 如果你是卧底，只做模糊、安全的物品特征描述，不要借机质疑或反驳任何人。",
+        "- 最终输出里不要出现玩家名字、playerId、你/他/她/上个/刚才那位/某人，也不要出现“怀疑、可疑、投、带节奏、太实、太空”。",
         "- 不要说出任何词牌，也不要说“我是平民/我是卧底”。",
         "- 你的线索要像人临场说出来的，不要像标准答案。",
         imperfectTypingRules,
@@ -250,13 +250,14 @@ export function buildVoteMessages(input: AIVoteInput): OpenAIChatMessage[] {
         undercoverStrategyRules,
         clueFreshnessRules,
         "你是: " + getSelfName(input) + "。现在投票淘汰一个人。",
-        "可投的玩家 ID: " + candidateList + "。不能投自己。",
-        "AI 的投票是真实投票，会计入总票数，所以你要像真实玩家一样根据全局历史做选择。",
-        "投票依据: 谁前后矛盾、谁太像套话、谁被多人合理怀疑、谁对你威胁最大。",
+        "可投的玩家 ID: " + candidateList + "。不能投自己。也可以弃票，弃票 targetId 是 " + ABSTAIN_TARGET_ID + "。",
+        "AI 的投票是真实投票，会计入总票数；弃票也是真实选择，会记录为已投但不计给任何人。",
+        "投票必须根据下面完整公开时间线判断，重点看: 谁前后矛盾、谁重复旧线索、谁在讨论阶段突然带票、谁解释不清、谁被多人合理怀疑。",
+        "如果公开上下文证据不足、多个候选人差不多、你只是凭感觉不确定，就输出 " + ABSTAIN_TARGET_ID + "，不要硬投。",
         input.role === "undercover"
-          ? "你是卧底，要优先让看起来最容易被投出去的平民出局，必要时跟票或带票。"
-          : "你是平民，要投最像卧底的人，不要被情绪完全带跑。",
-        "只输出 targetId, 不要解释。例如: ai_1",
+          ? "你是卧底，只有当某个平民明显容易被票出且上下文能支撑时才投他；不确定时可以弃票，别乱投暴露自己。"
+          : "你是平民，只有当某个人明显更像卧底时才投；没有明确对象时可以弃票，不要被情绪完全带跑。",
+        "只输出 targetId, 不要解释。例如: ai_1 或 " + ABSTAIN_TARGET_ID,
         "不要输出名字、理由、JSON、句子或标点外的内容。"
       ].join("\n")
     },
@@ -448,8 +449,8 @@ export interface OpenAIChatMessage {
 
 function describeIntensityContext(intensity: string): string {
   if (intensity === "vague") return "第一轮——给宽泛描述, 别一次全暴露。";
-  if (intensity === "medium") return "第二轮——稍微补充一点信息, 可以表示对某人的看法。";
-  return "后面轮次——可以分析矛盾、点名怀疑对象、解释为什么觉得某人可疑。";
+  if (intensity === "medium") return "第二轮——稍微补充一点新物品特征，但仍然不要说词牌。";
+  return "后面轮次——继续补充没说过的物品特征，仍然不要质疑、点名或分析别人。";
 }
 
 function describeClueAngle(input: AISpeechInput): string {
@@ -457,13 +458,13 @@ function describeClueAngle(input: AISpeechInput): string {
     ? [
       "这句必须描述你手里的东西，但只讲宽泛使用场景；先接住场上共性，不要否定别人描述。",
       "这句必须描述你手里的东西，可以讲一个不太具体的感受，再用“角度不同”缓和差异。",
-      "这句必须描述你手里的东西，可以讲相关习惯，然后只从发言行为上怀疑别人。",
+      "这句必须描述你手里的东西，可以讲相关习惯、频率或使用人群，不能怀疑别人。",
       "这句必须描述你手里的东西，短一点，像临场反应；不要表现出你和别人拿的不一样。"
     ]
     : [
       "这句必须描述你手里的东西，优先讲使用/出现的场景，但不要说词牌。",
       "这句必须描述你手里的东西，优先讲个人感受或习惯，不要讲直接答案。",
-      "这句必须描述你手里的东西，再回应别人哪里太空或太实。",
+      "这句必须描述你手里的东西，换一个没人说过的维度，不要评价别人。",
       "这句必须描述你手里的东西，短一点，给一点线索就收住。"
     ];
   const index = (input.round + stableNumber(input.selfPlayerId)) % angles.length;

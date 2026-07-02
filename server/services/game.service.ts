@@ -1,4 +1,5 @@
 import type { GameMode, GameResult, GameSession, Player, PublicGameState } from "../../shared/game-types";
+import { ABSTAIN_TARGET_ID } from "../../shared/game-types";
 import { AIOrchestrator } from "../ai/ai-orchestrator.service";
 import { validatePlayerText } from "../ai/ai-output-validator";
 import { appConfig } from "../config/app-config";
@@ -322,12 +323,18 @@ export class GameService {
           return { aiPlayer, targetId };
         } catch {
           logAIEvent("vote_failed", { game, player: aiPlayer, action: "hidden_vote" });
-          return { aiPlayer, targetId: "" };
+          return { aiPlayer, targetId: ABSTAIN_TARGET_ID };
         }
       })
     );
 
     for (const { aiPlayer, targetId } of results) {
+      if (targetId === ABSTAIN_TARGET_ID) {
+        logAIEvent("vote_added", { game, player: aiPlayer, action: "hidden_vote", targetId });
+        addVote(game, aiPlayer.id, targetId);
+        continue;
+      }
+
       // During tiebreak, AI vote must be restricted to tie candidates
       const candidatePool = game._tiebreakRetry && game._tiebreakCandidates
         ? getAlivePlayers(game).filter(p => game._tiebreakCandidates!.includes(p.id))
@@ -339,10 +346,8 @@ export class GameService {
         logAIEvent("vote_added", { game, player: aiPlayer, action: "hidden_vote", targetId: validTarget.id });
         addVote(game, aiPlayer.id, validTarget.id);
       } else {
-        const fallback = candidatePool.find(p => p.id !== aiPlayer.id);
-        if (fallback) {
-          addVote(game, aiPlayer.id, fallback.id);
-        }
+        logAIEvent("vote_fallback", { game, player: aiPlayer, action: "hidden_vote", targetId: ABSTAIN_TARGET_ID });
+        addVote(game, aiPlayer.id, ABSTAIN_TARGET_ID);
       }
     }
   }

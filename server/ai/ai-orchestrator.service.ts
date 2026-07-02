@@ -1,4 +1,4 @@
-import type { Discussion, GameSession, Player, Speech, SpeechIntensity } from "../../shared/game-types";
+import { ABSTAIN_TARGET_ID, type Discussion, type GameSession, type Player, type Speech, type SpeechIntensity } from "../../shared/game-types";
 import { getSpeechIntensity } from "../domain/speech-intensity";
 import { cleanAIText, validatePlayerText } from "./ai-output-validator";
 import type { AIPublicPlayer } from "./ai-types";
@@ -71,11 +71,15 @@ export class AIOrchestrator {
     };
 
     const result = await this.safeGenerateVote(input);
+    if (result === ABSTAIN_TARGET_ID) {
+      return ABSTAIN_TARGET_ID;
+    }
+
     if (candidates.some((candidate) => candidate.id === result)) {
       return result;
     }
 
-    return pickRandomCandidate(candidates)?.id ?? "";
+    return ABSTAIN_TARGET_ID;
   }
 
   async generateHumanLikeSpeech(game: GameSession, aiPlayer: Player): Promise<string> {
@@ -137,11 +141,6 @@ export class AIOrchestrator {
 
 function toPublicAlivePlayers(game: GameSession): AIPublicPlayer[] {
   return game.players.filter((player) => player.alive).map(({ id, name, type, alive }) => ({ id, name, type, alive }));
-}
-
-function pickRandomCandidate(candidates: AIPublicPlayer[]): AIPublicPlayer | undefined {
-  if (candidates.length === 0) return undefined;
-  return candidates[Math.floor(Math.random() * candidates.length)];
 }
 
 function getRecentTextContents(items: Array<Speech | Discussion>, round: number): string[] {
