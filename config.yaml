@@ -11,7 +11,7 @@ port: 8787
 
 ai:
   provider: openai
-  apiKey: v1HdHS91V9z1PiG0eWIxhg1BSTebU9Nmk5E3nPDshNO5dYXQ
+  apiKey: c6f233e3d4c9-AJMzKVtVvBPONeCiAsuwUH56v85dCzXoaMkqIajh1xeg1iOn
   baseUrl: http://172.22.5.107:30041/silver
   speechModel: Doubao Seed Character
   discussionModel: Doubao Seed Character

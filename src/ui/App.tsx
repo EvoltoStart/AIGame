@@ -195,14 +195,14 @@ export function App() {
           // Update game state silently during preparing (no animation needed)
           setGame(fresh);
         }
-      } catch {
-        // silent poll failure
+      } catch (err) {
+        console.warn("[poll] getGame failed", err instanceof Error ? err.message : err);
       }
     }, isPreparing ? 1000 : 2000);
 
     return () => { active = false; clearInterval(interval); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [game?.gameId, game?.mode, game?.status, game?.currentTurnPlayerId, game?.currentVotePlayerId, loading, revealing]);
+  }, [game?.gameId, game?.mode, game?.status, game?.currentTurnPlayerId, game?.currentVotePlayerId, loading, revealing, auth]);
 
   async function startSinglePlayerGame() {
     await run(async () => {
