@@ -30,13 +30,16 @@ export function VoiceInputButton({
         ? "已填入输入框，可编辑后发送"
         : "";
 
+  const isSecure = typeof window !== "undefined" && window.isSecureContext;
   const label = speech.supported
     ? speech.listening
       ? "停止语音输入"
       : speech.processing
         ? "正在识别语音"
       : "开始语音输入"
-    : "当前浏览器不支持语音输入";
+    : isSecure
+      ? "当前浏览器不支持语音输入"
+      : "语音输入需要 HTTPS，当前为 HTTP";
 
   return (
     <div className="voice-input">

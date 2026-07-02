@@ -64,7 +64,13 @@ export function useSpeechRecognition(options: {
   const { language = "zh-CN", onTranscript } = options;
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const onTranscriptRef = useRef(onTranscript);
-  const [supported] = useState(() => typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia));
+  const [supported] = useState(() => {
+    if (typeof window === "undefined" || typeof navigator === "undefined") return false;
+    // Web Speech API requires secure context (HTTPS or localhost)
+    if (!window.isSecureContext) return false;
+    if (!navigator.mediaDevices?.getUserMedia) return false;
+    return true;
+  });
   const [listening, setListening] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [transcript, setTranscript] = useState("");
