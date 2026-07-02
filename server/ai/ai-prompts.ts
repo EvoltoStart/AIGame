@@ -1,4 +1,5 @@
 import type { AIDiscussionInput, AIHumanLikeSpeechInput, AISpeechInput, AIVoteInput } from "./ai-types";
+import { ABSTAIN_TARGET_ID } from "../../shared/game-types";
 
 // ── 卧底模式基础规则 ──────────────────────────────────────
 
@@ -21,6 +22,14 @@ const undercoverStrategyRules = [
   "- 被质疑时只解释自己的上一句为什么这么说，不要急着否定别人的物品描述。",
   "- 后期可以怀疑人，但理由要来自发言行为: 前后矛盾、太具体、太空、突然带票、改口，而不是“他说的东西和我不一样”。",
   "- 如果必须反驳，反驳话术用“你这说太满了吧”“我觉得这个角度有点窄”“我先不跟这么死”，不要反驳物品事实。"
+].join("\n");
+
+const clueFreshnessRules = [
+  "- 你发言前必须先看公开时间线里别人已经说过的物品特征。",
+  "- 已经说过的特征不能再说，包括同义改写也不行。例如别人说过常见/日常，你不要再说普通/生活里常碰到。",
+  "- 已经出现过的维度也要尽量避开: 用途、场景、触感、气味、外观颜色、大小形状、价格、频率、使用人群、购买方式、习惯。",
+  "- 如果前面的人已经把某个维度说过了，你这句就换另一个维度；实在不好换，就评价对方发言太实/太空/改口，而不是重复线索。",
+  "- 不要把别人的线索复制后加一句“我也觉得”。附和可以，但必须补一个新的、未出现过的角度。"
 ].join("\n");
 
 const antiLeakRules = [
@@ -67,6 +76,12 @@ const undercoverGoodExamples = [
   "<example situation=\"卧底需要顺着场上共性\">",
   "好回复: 前面说的日常感我能理解，但我觉得它更多是看场景才会用。",
   "</example>",
+  "<example situation=\"前面已说常见和日常\">",
+  "好回复: 我换个角度，它有时候会跟个人习惯有关。",
+  "</example>",
+  "<example situation=\"前面已说用途\">",
+  "好回复: 用途先不展开了，我觉得触感这块反而更容易分人。",
+  "</example>",
   "<example situation=\"被怀疑时防守\">",
   "好回复: 我不是不说细，是第一轮说太满很容易送答案。",
   "</example>",
@@ -88,7 +103,9 @@ const undercoverBadExamples = [
   "差回复: 这个答案明显就是某个具体物品。",
   "差回复: 你们说的和我这个不一样吧。",
   "差回复: 我发现我拿到的可能跟你们不是一个东西。",
-  "差回复: 不是啊，我这个东西根本没有你说的那个特点。"
+  "差回复: 不是啊，我这个东西根本没有你说的那个特点。",
+  "差回复: 我也觉得它挺日常挺常见的。",
+  "差回复: 前面说了用途，那我也说一下用途。"
 ].join("\n");
 
 export function buildSpeechMessages(input: AISpeechInput): OpenAIChatMessage[] {
@@ -113,6 +130,7 @@ export function buildSpeechMessages(input: AISpeechInput): OpenAIChatMessage[] {
         "<role>",
         undercoverRules,
         undercoverStrategyRules,
+        clueFreshnessRules,
         "你是 " + getSelfName(input) + "。" + roleHint,
         "你主观上是桌上的真人玩家，只关心这局怎么活下来、怎么说服别人。",
         "</role>",
@@ -126,6 +144,7 @@ export function buildSpeechMessages(input: AISpeechInput): OpenAIChatMessage[] {
         formatVisiblePlayers(input),
         describeIntensityContext(input.intensity),
         describeClueAngle(input),
+        describeUsedCluePressure(input),
         reactHint,
         "</scene>",
         "<good_examples>",
@@ -138,8 +157,10 @@ export function buildSpeechMessages(input: AISpeechInput): OpenAIChatMessage[] {
         "- 只输出一句玩家台词，不要解释生成思路。",
         "- 可以短句、犹豫、试探、反问，不要每次都完整分析。",
         "- 你的句式要符合自己的表达指纹，不能和其他AI玩家像一个模板。",
+        "- 公开时间线里的每条话都标了说话人和 playerId；回应、怀疑、反问时要根据具体是谁说了什么来接，不要泛泛说“有人”。",
         "- 如果要点名，只能使用当前场上玩家列表里的名字，禁止使用示例名或编造不存在的名字。",
         "- 这句必须描述你手里那个东西本身，至少包含一个维度: 使用场景、用途、外观/触感/气味、出现频率、相关习惯、购买/使用人群。",
+        "- 这个维度必须尽量是本局还没人说过的；不要复用别人刚说过或前几轮说过的类似特征。",
         "- 可以顺带怀疑别人，但不能只聊谁可疑而不描述物品。",
         "- 可以懒得打字，但必须给出一个物品线索，不能只回空话。",
         "- 如果你是卧底，优先延续别人已经说过的安全共性，再补自己的模糊线索；不要直接否定别人的描述。",
@@ -175,6 +196,7 @@ export function buildDiscussionMessages(input: AIDiscussionInput): OpenAIChatMes
         "<role>",
         undercoverRules,
         undercoverStrategyRules,
+        clueFreshnessRules,
         "你是: " + getSelfName(input) + ", " + (input.role === "undercover" ? "卧底" : "平民") + "。",
         "你主观上是桌上的真人玩家，正在接真人玩家的话。",
         "</role>",
@@ -191,6 +213,8 @@ export function buildDiscussionMessages(input: AIDiscussionInput): OpenAIChatMes
         "<rules>",
         "- 可以追问、质疑、同意但补充新角度、解释自己、或者轻轻反咬。",
         "- 你的句式要符合自己的表达指纹，不能和其他AI玩家像一个模板。",
+        "- 公开时间线里的每条话都标了说话人和 playerId；回应、怀疑、反问时要根据具体是谁说了什么来接，不要泛泛说“有人”。",
+        "- 如果要补充物品线索，必须避开公开时间线里已经出现过的类似特征。",
         "- 如果要点名，只能使用当前场上玩家列表里的名字，禁止使用示例名或编造不存在的名字。",
         "- 可以懒得打字，但至少要给出一个态度、反问或怀疑点。",
         "- 如果你是卧底，讨论时不要说自己和别人描述不一样；只抓对方发言行为，比如太满、太空、改口、突然带节奏。",
@@ -224,6 +248,7 @@ export function buildVoteMessages(input: AIVoteInput): OpenAIChatMessage[] {
       content: [
         undercoverRules,
         undercoverStrategyRules,
+        clueFreshnessRules,
         "你是: " + getSelfName(input) + "。现在投票淘汰一个人。",
         "可投的玩家 ID: " + candidateList + "。不能投自己。",
         "AI 的投票是真实投票，会计入总票数，所以你要像真实玩家一样根据全局历史做选择。",
@@ -376,6 +401,7 @@ export function buildHumanLikeSpeechMessages(input: AIHumanLikeSpeechInput): Ope
         "",
         "<rules>",
         "- 接前面人的话，不要自说自话。人家说A你却说B，一眼就看出是AI。",
+        "- 公开时间线里的每条话都标了说话人和 playerId；你要知道哪句话是谁说的，并优先接最近或最可疑的那个人。",
         "- 整局保持你的初始人格，不要突然换成另一种说话风格。",
         "- 保持自己的表达指纹，别和其他AI玩家用同一种开头、同一种长度、同一种口头禅。",
         "- 你看到的是自己回复前已经发生的公开内容；同一批并行生成的其他AI未来发言你看不到，也不要假装知道。",
@@ -444,6 +470,33 @@ function describeClueAngle(input: AISpeechInput): string {
   return "本轮线索角度: " + angles[index];
 }
 
+function describeUsedCluePressure(input: {
+  alivePlayers: Array<{ id: string; name: string }>;
+  speechHistory: Array<{ round: number; playerId: string; content: string }>;
+  discussionHistory?: Array<{ round: number; playerId: string; content: string }>;
+}): string {
+  const clueLines = [
+    ...input.speechHistory.map((speech) => ({
+      round: speech.round,
+      playerId: speech.playerId,
+      content: speech.content
+    })),
+    ...(input.discussionHistory ?? []).map((discussion) => ({
+      round: discussion.round,
+      playerId: discussion.playerId,
+      content: discussion.content
+    }))
+  ];
+
+  if (clueLines.length === 0) {
+    return "目前还没有旧线索，可以给一个宽泛但有效的新角度。";
+  }
+
+  return "已经出现过的线索原话，不能复用同类特征:\n" + clueLines
+    .map((item) => `第${item.round}轮 ${getSpeakerName(input, item.playerId)}: ${item.content}`)
+    .join("\n");
+}
+
 function formatPublicHistory(input: {
   alivePlayers: Array<{ id: string; name: string }>;
   speechHistory: Array<{ round: number; playerId: string; content: string }>;
@@ -451,9 +504,8 @@ function formatPublicHistory(input: {
   voteHistory: Array<{ round: number; voterId: string; targetId: string }>;
 }): string {
   const sections = [
-    formatSpeechHistory(input),
-    formatDiscussionHistory(input),
-    formatVoteHistory(input)
+    formatVisiblePlayers(input),
+    formatPublicTimeline(input)
   ].filter(Boolean);
 
   return sections.join("\n\n");
@@ -466,37 +518,49 @@ function formatVisiblePlayers(input: { alivePlayers: Array<{ id: string; name: s
   return "当前场上玩家: " + players + "。称呼玩家时只能使用这些名字。";
 }
 
-function formatSpeechHistory(input: {
+function formatPublicTimeline(input: {
   alivePlayers: Array<{ id: string; name: string }>;
   speechHistory: Array<{ round: number; playerId: string; content: string }>;
-}): string {
-  if (input.speechHistory.length === 0) return "";
-
-  return "发言记录:\n" + input.speechHistory
-    .map((speech) => "第" + speech.round + "轮 " + getSpeakerName(input, speech.playerId) + ": " + speech.content)
-    .join("\n");
-}
-
-function formatDiscussionHistory(input: {
-  alivePlayers: Array<{ id: string; name: string }>;
   discussionHistory?: Array<{ round: number; playerId: string; content: string }>;
-}): string {
-  if (!input.discussionHistory || input.discussionHistory.length === 0) return "";
-
-  return "追问/讨论记录:\n" + input.discussionHistory
-    .map((discussion) => "第" + discussion.round + "轮 " + getSpeakerName(input, discussion.playerId) + ": " + discussion.content)
-    .join("\n");
-}
-
-function formatVoteHistory(input: {
-  alivePlayers: Array<{ id: string; name: string }>;
   voteHistory: Array<{ round: number; voterId: string; targetId: string }>;
 }): string {
-  if (input.voteHistory.length === 0) return "";
+  const lines: string[] = [];
 
-  return "投票记录:\n" + input.voteHistory
-    .map((vote) => "第" + vote.round + "轮 " + getSpeakerName(input, vote.voterId) + " -> " + getSpeakerName(input, vote.targetId))
-    .join("\n");
+  for (const speech of input.speechHistory) {
+    lines.push(formatPlayerLine(input, "发言", speech.round, speech.playerId, speech.content));
+  }
+
+  for (const discussion of input.discussionHistory ?? []) {
+    lines.push(formatPlayerLine(input, "追问/讨论", discussion.round, discussion.playerId, discussion.content));
+  }
+
+  for (const vote of input.voteHistory) {
+    const voter = formatPlayerRef(input, vote.voterId);
+    if (vote.targetId === ABSTAIN_TARGET_ID) {
+      lines.push(`[投票][第${vote.round}轮] ${voter} 弃票`);
+      continue;
+    }
+    const target = formatPlayerRef(input, vote.targetId);
+    lines.push(`[投票][第${vote.round}轮] ${voter} -> ${target}`);
+  }
+
+  if (lines.length === 0) return "";
+  return "<public_timeline>\n" + lines.join("\n") + "\n</public_timeline>";
+}
+
+function formatPlayerLine(
+  input: { alivePlayers: Array<{ id: string; name: string }> },
+  phase: string,
+  round: number,
+  playerId: string,
+  content: string
+): string {
+  return `[${phase}][第${round}轮] ${formatPlayerRef(input, playerId)}: "${content}"`;
+}
+
+function formatPlayerRef(input: { alivePlayers: Array<{ id: string; name: string }> }, playerId: string): string {
+  const name = getSpeakerName(input, playerId);
+  return `${name}(playerId=${playerId})`;
 }
 
 function buildPressureHint(input: {

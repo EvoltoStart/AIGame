@@ -9,6 +9,7 @@ import type {
   Vote,
   Winner
 } from "../../shared/game-types";
+import { ABSTAIN_TARGET_ID } from "../../shared/game-types";
 import { wordPairs } from "../data/word-pairs";
 import { createId } from "./id";
 import { getSpeechIntensity } from "./speech-intensity";
@@ -228,14 +229,16 @@ export function addVote(game: GameSession, voterId: string, targetId: string): V
     throw new GameRuleError("当前不是投票阶段。");
   }
 
-  // Tiebreak: only allow voting for tied candidates
-  if (game._tiebreakRetry && game._tiebreakCandidates && !game._tiebreakCandidates.includes(targetId)) {
+  const isAbstain = targetId === ABSTAIN_TARGET_ID;
+
+  // Tiebreak: only allow voting for tied candidates, or abstaining.
+  if (!isAbstain && game._tiebreakRetry && game._tiebreakCandidates && !game._tiebreakCandidates.includes(targetId)) {
     throw new GameRuleError("平票加时阶段只能投给平票的候选人。");
   }
 
   const voter = requireAlivePlayer(game, voterId);
-  const target = requireAlivePlayer(game, targetId);
-  if (voter.id === target.id) {
+  const target = isAbstain ? null : requireAlivePlayer(game, targetId);
+  if (target && voter.id === target.id) {
     throw new GameRuleError("不能投自己。");
   }
 
@@ -252,7 +255,7 @@ export function addVote(game: GameSession, voterId: string, targetId: string): V
     id: createId("vote"),
     round: game.round,
     voterId: voter.id,
-    targetId: target.id,
+    targetId: target?.id ?? ABSTAIN_TARGET_ID,
     createdAt: new Date().toISOString()
   };
 
@@ -348,8 +351,24 @@ export function resolveRoundVotes(game: GameSession): RoundResult {
   }
 
   const voteCounts = countVotes(roundVotes);
+  const entries = Object.entries(voteCounts);
+  if (entries.length === 0) {
+    const roundResult: RoundResult = {
+      id: createId("round"),
+      round: game.round,
+      eliminatedPlayerId: "",
+      eliminatedPlayerName: "",
+      voteCounts,
+      isTieBroken: false,
+      createdAt: new Date().toISOString()
+    };
+    game.roundResults.push(roundResult);
+    touch(game);
+    return roundResult;
+  }
+
   const maxVotes = Math.max(...Object.values(voteCounts));
-  const candidates = Object.entries(voteCounts)
+  const candidates = entries
     .filter(([, count]) => count === maxVotes)
     .map(([playerId]) => playerId);
   const eliminatedPlayerId = pickRandom(candidates);
@@ -585,6 +604,7 @@ function requireAlivePlayer(game: GameSession, playerId: string): Player {
 function countVotes(votes: Vote[]): Record<string, number> {
   const voteCounts: Record<string, number> = {};
   for (const vote of votes) {
+    if (vote.targetId === ABSTAIN_TARGET_ID) continue;
     voteCounts[vote.targetId] = (voteCounts[vote.targetId] ?? 0) + 1;
   }
   return voteCounts;

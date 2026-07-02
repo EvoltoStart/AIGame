@@ -4,6 +4,7 @@ export type PlayerRole = "civilian" | "undercover";
 export type GameStatus = "preparing" | "speaking" | "questioning" | "discussion" | "voting" | "ended";
 export type Winner = "civilian" | "undercover" | "humans" | "ai";
 export type SpeechIntensity = "vague" | "medium" | "specific";
+export const ABSTAIN_TARGET_ID = "__abstain__";
 
 export interface Player {
   id: string;
