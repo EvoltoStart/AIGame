@@ -19,7 +19,7 @@ ai:
   timeoutMs: 30000
   playerModels:
     ai_1: DeepSeek V4 Pro
-    ai_2: Kimi K2.6
+    ai_2: Doubao Seed Character
     ai_3: Doubao Seed 2.0 Pro
 
 delay:
