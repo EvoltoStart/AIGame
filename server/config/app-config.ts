@@ -15,7 +15,20 @@ export interface DelayConfig {
 export interface AppConfig {
   port: number;
   ai: OpenAIModelConfig;
+  voice: VoiceConfig;
   delay: DelayConfig;
+}
+
+export interface VoiceConfig {
+  stt: {
+    provider: "browser" | "openai";
+    apiKey?: string;
+    baseUrl?: string;
+    model?: string;
+    language: string;
+    timeoutMs: number;
+    maxAudioBytes: number;
+  };
 }
 
 const configPath = resolve(process.cwd(), "config.yaml");
@@ -33,6 +46,8 @@ function loadAppConfig(filePath: string): AppConfig {
 
 function normalizeAppConfig(raw: Record<string, unknown>): AppConfig {
   const ai = readRecord(raw.ai, "ai");
+  const voice = readOptionalRecord(raw.voice);
+  const stt = readOptionalRecord(voice?.stt);
   const delay = readRecord(raw.delay, "delay");
   const playerModels = readRecord(ai.playerModels, "ai.playerModels");
 
@@ -50,6 +65,17 @@ function normalizeAppConfig(raw: Record<string, unknown>): AppConfig {
         ai_1: readString(playerModels.ai_1, "ai.playerModels.ai_1"),
         ai_2: readString(playerModels.ai_2, "ai.playerModels.ai_2"),
         ai_3: readString(playerModels.ai_3, "ai.playerModels.ai_3")
+      }
+    },
+    voice: {
+      stt: {
+        provider: readVoiceProvider(stt?.provider),
+        apiKey: readOptionalString(stt?.apiKey) ?? readOptionalString(ai.apiKey),
+        baseUrl: readOptionalString(stt?.baseUrl) ?? readOptionalString(ai.baseUrl),
+        model: readOptionalString(stt?.model),
+        language: readOptionalString(stt?.language) ?? "zh-CN",
+        timeoutMs: readOptionalNumber(stt?.timeoutMs, 15000),
+        maxAudioBytes: readOptionalNumber(stt?.maxAudioBytes, 5 * 1024 * 1024)
       }
     },
     delay: {
@@ -123,6 +149,14 @@ function readRecord(value: unknown, key: string): Record<string, unknown> {
   throw new Error(`配置项 ${key} 必须是对象。`);
 }
 
+function readOptionalRecord(value: unknown): Record<string, unknown> | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  return undefined;
+}
+
 function readString(value: unknown, key: string): string {
   if (typeof value === "string" && value.trim()) return value.trim();
   throw new Error(`配置项 ${key} 必须是非空字符串。`);
@@ -137,7 +171,16 @@ function readNumber(value: unknown, key: string): number {
   throw new Error(`配置项 ${key} 必须是数字。`);
 }
 
+function readOptionalNumber(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
 function readProvider(value: unknown): AIProviderName {
   if (value === "openai" || value === "mock") return value;
   throw new Error("配置项 ai.provider 只能是 openai 或 mock。");
+}
+
+function readVoiceProvider(value: unknown): "browser" | "openai" {
+  if (value === "openai") return "openai";
+  return "browser";
 }

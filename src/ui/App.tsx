@@ -17,6 +17,7 @@ import { gameApi } from "../api/game-api";
 import { loadSession, clearSession, saveSession, roomApi } from "../api/room-api";
 import type { ChatMessage, ClientPlayer, GameMode, GameResult, GameStatus, PublicGameState } from "../types/game";
 import { LobbyScreen } from "./LobbyScreen";
+import { VoiceInputButton } from "./VoiceInputButton";
 
 type Screen = "lobby" | "playing";
 
@@ -332,45 +333,40 @@ export function App() {
 
   async function revealGameUpdate(nextGame: PublicGameState) {
     const visibleIds = new Set(visibleMessages.map((message) => message.id));
-    const alreadyVisible = nextGame.messages.filter((message) => visibleIds.has(message.id));
-    const queuedMessages = nextGame.messages.filter((message) => !visibleIds.has(message.id));
+    const newMessages = nextGame.messages.filter((message) => !visibleIds.has(message.id));
 
-    setRevealing(queuedMessages.length > 0);
-    setVisibleMessages(alreadyVisible);
+    setRevealing(newMessages.length > 0);
     setGame(nextGame);
 
-    for (const message of queuedMessages) {
+    let typingNeeded = true;  // first non-user message gets typing sim
+    for (const message of newMessages) {
       const isMyMessage = message.playerId === nextGame.playerId;
       const isSpeech = message.type === "speech" || message.type === "discussion";
 
-      // Simulate typing delay for other players' messages
-      if (isSpeech && !isMyMessage) {
-        // Shorter delay — still feels responsive but not instant
-        const typingDelay = Math.min(180 + message.content.length * 12, 700);
-        setActiveTableMessage({
-          ...message,
-          content: "正在输入..."
-        });
-        await wait(typingDelay);
+      try {
+        // Typing simulation: only for first non-user message after a gap
+        if (isSpeech && !isMyMessage && typingNeeded) {
+          await wait(Math.min(300 + message.content.length * 25, 1000));
+          typingNeeded = false;
+        }
+
+        setVisibleMessages((current) => [...current, message]);
+
+        if (message.playerId && message.type !== "vote") {
+          setActiveTableMessage(message);
+        }
+
+        if (isSpeech) {
+          await wait(isMyMessage ? 1200 : 1500);
+        } else if (message.type === "system") {
+          await wait(800);
+        }
+      } catch {
+        setVisibleMessages((current) => [...current, message]);
       }
 
-      setVisibleMessages((current) => [...current, message]);
-
-      // Show the actual speech bubble
-      if (message.playerId && message.type !== "vote") {
-        setActiveTableMessage(message);
-      }
-
-      // Let reader absorb the message
-      if (isSpeech) {
-        await wait(isMyMessage ? 500 : 1800);
-      } else if (message.type === "system") {
-        await wait(600);
-      }
     }
 
-    // Clear bubble after all messages revealed
-    await wait(500);
     setActiveTableMessage(null);
     setRevealing(false);
 
@@ -837,6 +833,11 @@ function TextInput({
   const isWaitingForOthers = isWhoIsAI && disabled && !loading;
   const isQuestioning = game.status === "questioning";
   const showTimer = (isMyTurn || (!isWhoIsAI && !disabled)) && !loading;
+  const inputDisabled = loading || disabled;
+  const handleVoiceTranscript = useCallback((text: string) => {
+    setValue(text.slice(0, 90));
+  }, [setValue]);
+
   return (
     <form className="action-panel" onSubmit={onSubmit}>
       <label htmlFor="player-message">
@@ -879,17 +880,21 @@ function TextInput({
                 : "输入你的质疑或辩解（Enter 发送 · Shift+Enter 换行）"
         }
         maxLength={90}
-        disabled={loading || disabled}
+        disabled={inputDisabled}
       />
       <div className="input-footer">
-        <span className={`char-count ${value.length > 80 ? "near-limit" : ""} ${value.length > 88 ? "at-limit" : ""}`}>
-          {value.length}/90
-        </span>
+        <VoiceInputButton disabled={inputDisabled} onTranscript={handleVoiceTranscript} />
+        <div className="input-meta">
+          <span className="keyboard-hint">Enter 发送 · Shift+Enter 换行</span>
+          <span className={`char-count ${value.length > 80 ? "near-limit" : ""} ${value.length > 88 ? "at-limit" : ""}`}>
+            {value.length}/90
+          </span>
+        </div>
+        <button className="primary-button input-submit-button" type="submit" disabled={inputDisabled || !value.trim()}>
+          <Send size={18} />
+          {loading ? getLoadingText(game) : game.phase.actionLabel}
+        </button>
       </div>
-      <button className="primary-button" type="submit" disabled={loading || disabled || !value.trim()}>
-        <Send size={18} />
-        {loading ? getLoadingText(game) : game.phase.actionLabel}
-      </button>
     </form>
   );
 }
