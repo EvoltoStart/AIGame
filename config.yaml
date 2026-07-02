@@ -11,7 +11,7 @@ port: 8787
 
 ai:
   provider: openai
-  apiKey: c6f233e3d4c9-AJMzKVtVvBPONeCiAsuwUH56v85dCzXoaMkqIajh1xeg1iOn
+  apiKey: sk-user-c6f233e3d4c9-AJMzKVtVvBPONeCiAsuwUH56v85dCzXoaMkqIajh1xeg1iOn
   baseUrl: http://172.22.5.107:30041/silver
   speechModel: Doubao Seed Character
   discussionModel: Doubao Seed Character
@@ -20,7 +20,7 @@ ai:
   playerModels:
     ai_1: DeepSeek V4 Pro
     ai_2: Kimi K2.6
-    ai_3: Doubao Seed Character
+    ai_3: Doubao Seed 2.0 Pro
 
 delay:
   replyMinMs: 900
