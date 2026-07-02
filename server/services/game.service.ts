@@ -1,6 +1,7 @@
 import type { GameMode, GameResult, GameSession, Player, PublicGameState } from "../../shared/game-types";
 import { AIOrchestrator } from "../ai/ai-orchestrator.service";
 import { validatePlayerText } from "../ai/ai-output-validator";
+import { appConfig } from "../config/app-config";
 import {
   addDiscussion,
   addSpeech,
@@ -385,9 +386,8 @@ export class GameService {
         logAIEvent("vote_added", { game, player: aiPlayer, action: "hidden_vote", targetId: validTarget.id });
         addVote(game, aiPlayer.id, validTarget.id);
       } else {
-        const fallback = getAlivePlayers(game).find(p => p.id !== aiPlayer.id);
+        const fallback = candidatePool.find(p => p.id !== aiPlayer.id);
         if (fallback) {
-          logAIEvent("vote_fallback", { game, player: aiPlayer, action: "hidden_vote", targetId: fallback.id });
           addVote(game, aiPlayer.id, fallback.id);
         }
       }
@@ -552,8 +552,8 @@ async function withAIVoteDelay<T>(result: Promise<T>, context: AILogContext): Pr
 }
 
 function randomAIReplyDelayMs(): number {
-  const min = readDelayEnv("AI_REPLY_DELAY_MIN_MS", defaultAIReplyDelayMinMs);
-  const max = readDelayEnv("AI_REPLY_DELAY_MAX_MS", defaultAIReplyDelayMaxMs);
+  const min = readDelayConfig(appConfig.delay.replyMinMs, defaultAIReplyDelayMinMs);
+  const max = readDelayConfig(appConfig.delay.replyMaxMs, defaultAIReplyDelayMaxMs);
   const lower = Math.max(0, Math.min(min, max));
   const upper = Math.max(lower, Math.max(min, max));
 
@@ -561,8 +561,8 @@ function randomAIReplyDelayMs(): number {
 }
 
 function randomAIVoteDelayMs(): number {
-  const min = readDelayEnv("AI_VOTE_DELAY_MIN_MS", 700);
-  const max = readDelayEnv("AI_VOTE_DELAY_MAX_MS", 1800);
+  const min = readDelayConfig(appConfig.delay.voteMinMs, 700);
+  const max = readDelayConfig(appConfig.delay.voteMaxMs, 1800);
   const lower = Math.max(0, Math.min(min, max));
   const upper = Math.max(lower, Math.max(min, max));
 
@@ -570,9 +570,9 @@ function randomAIVoteDelayMs(): number {
 }
 
 function randomAITypingDelayMs(contentLength: number): number {
-  const minSpeed = readDelayEnv("AI_TYPING_CHARS_PER_SECOND_MIN", defaultAITypingCharsPerSecondMin);
-  const maxSpeed = readDelayEnv("AI_TYPING_CHARS_PER_SECOND_MAX", defaultAITypingCharsPerSecondMax);
-  const maxDelay = readDelayEnv("AI_TYPING_DELAY_MAX_MS", defaultAITypingDelayMaxMs);
+  const minSpeed = readDelayConfig(appConfig.delay.typingCharsPerSecondMin, defaultAITypingCharsPerSecondMin);
+  const maxSpeed = readDelayConfig(appConfig.delay.typingCharsPerSecondMax, defaultAITypingCharsPerSecondMax);
+  const maxDelay = readDelayConfig(appConfig.delay.typingDelayMaxMs, defaultAITypingDelayMaxMs);
   const lower = Math.max(1, Math.min(minSpeed, maxSpeed));
   const upper = Math.max(lower, Math.max(minSpeed, maxSpeed));
   const speed = lower + Math.random() * (upper - lower);
@@ -586,8 +586,7 @@ function countTypingChars(content: string): number {
   return Array.from(content.replace(/\s+/g, "")).length;
 }
 
-function readDelayEnv(key: string, fallback: number): number {
-  const value = Number(process.env[key]);
+function readDelayConfig(value: number, fallback: number): number {
   return Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 

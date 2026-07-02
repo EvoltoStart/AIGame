@@ -1,0 +1,350 @@
+Index: server/services/game.service.ts
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>import type { GameMode, GameResult, GameSession, Player, PublicGameState } from \"../../shared/game-types\";\r\nimport { AIOrchestrator } from \"../ai/ai-orchestrator.service\";\r\nimport { validatePlayerText } from \"../ai/ai-output-validator\";\r\nimport {\r\n  addDiscussion,\r\n  addSpeech,\r\n  addVote,\r\n  advanceAfterVoteResolution,\r\n  advanceWhoIsAITurn,\r\n  advanceWhoIsAIVoteTurn,\r\n  createGameSession,\r\n  createWhoIsAISession,\r\n  GameRuleError,\r\n  getAlivePlayers,\r\n  getHumanPlayer,\r\n  getNextPendingSpeaker,\r\n  getPlayer,\r\n  getWhoIsAIHumanPlayers,\r\n  moveToDiscussionIfRoundSpeechesComplete,\r\n  moveToVotingIfRoundDiscussionsComplete,\r\n  resolveRoundVotes,\r\n  startWhoIsAIGame\r\n} from \"../domain/game-engine\";\r\nimport { getSpeechIntensity } from \"../domain/speech-intensity\";\r\nimport type { GameRepository } from \"../repositories/game.repository\";\r\nimport type { RoomRepository } from \"../repositories/room.repository\";\r\nimport { serializePublicGame, serializeResult } from \"../serializers/public-game.serializer\";\r\n\r\nconst defaultAIReplyDelayMinMs = 900;\r\nconst defaultAIReplyDelayMaxMs = 2600;\r\n\r\nexport class GameService {\r\n  constructor(\r\n    private readonly repository: GameRepository,\r\n    private readonly ai: AIOrchestrator,\r\n    private readonly roomRepository: RoomRepository\r\n  ) {}\r\n\r\n  async createPreparingGame(roomCode: string, playerSlots: Array<{ id: string; name: string }>, topic?: string): Promise<PublicGameState> {\r\n    const players: Player[] = playerSlots.map((slot) => ({\r\n      id: slot.id,\r\n      name: slot.name,\r\n      type: \"human\",\r\n      role: \"civilian\",\r\n      word: \"\",\r\n      alive: true\r\n    }));\r\n\r\n    const game = createWhoIsAISession(players);\r\n    game.roomCode = roomCode;\r\n    if (topic) game.topic = topic;\r\n    await this.repository.create(game);\r\n    return serializePublicGame(game, playerSlots[0].id);\r\n  }\r\n\r\n  async updateGameTopic(gameId: string, topic: string): Promise<void> {\r\n    const game = await this.requireGame(gameId);\r\n    game.topic = topic;\r\n    await this.repository.save(game);\r\n  }\r\n\r\n  async updatePlayerName(gameId: string, playerId: string, name: string): Promise<void> {\r\n    const game = await this.requireGame(gameId);\r\n    if (game.status !== \"preparing\") return;\r\n    const player = game.players.find((p) => p.id === playerId);\r\n    if (!player) return;\r\n    player.name = name;\r\n    await this.repository.save(game);\r\n  }\r\n\r\n  async restartGame(gameId: string, hostPlayerId: string): Promise<PublicGameState> {\r\n    const oldGame = await this.requireGame(gameId);\r\n    if (oldGame.mode !== \"who_is_ai\") {\r\n      throw new GameRuleError(\"仅谁是 AI 模式支持重开。\");\r\n    }\r\n    if (!oldGame.roomCode) {\r\n      throw new GameRuleError(\"游戏缺少房间信息。\");\r\n    }\r\n\r\n    const room = await this.roomRepository.get(oldGame.roomCode);\r\n    if (!room) throw new GameRuleError(\"房间不存在。\");\r\n    if (room.hostPlayerId !== hostPlayerId) {\r\n      throw new GameRuleError(\"只有房主可以重开游戏。\");\r\n    }\r\n\r\n    // Build player slots from the room\r\n    const playerSlots: Array<{ id: string; name: string }> = room.players.map((p, i) => ({\r\n      id: p.id,\r\n      name: p.name\r\n    }));\r\n    // Add AI slots\r\n    const aiCount = oldGame.players.filter(p => p.type === \"ai\" || p.id.includes(\"_ai\")).length;\r\n    for (let i = 0; i < aiCount; i += 1) {\r\n      const suffix = i === 0 ? \"ai\" : `ai${i + 1}`;\r\n      playerSlots.push({ id: `room_${oldGame.roomCode}_${suffix}`, name: \"神秘玩家\" });\r\n    }\r\n\r\n    // Generate new topic\r\n    let topic = room.topic;\r\n    try {\r\n      topic = await this.generateTopic();\r\n      room.topic = topic;\r\n    } catch { /* keep old topic */ }\r\n\r\n    const newGame = await this.createPreparingGame(oldGame.roomCode, playerSlots, topic);\r\n\r\n    room.gameId = newGame.gameId;\r\n    room.updatedAt = new Date().toISOString();\r\n    await this.roomRepository.save(room);\r\n\r\n    return newGame;\r\n  }\r\n\r\n  async generateTopic(): Promise<string> {\r\n    try {\r\n      const topic = await this.ai.generateTopic();\r\n      const cleaned = topic.replace(/[\"\"\"]/g, \"\").trim().slice(0, 40);\r\n      return cleaned || \"如果周末只剩半天，你会怎么安排？\";\r\n    } catch {\r\n      return \"如果周末只剩半天，你会怎么安排？\";\r\n    }\r\n  }\r\n\r\n  async startGame(gameId: string, hostPlayerId: string): Promise<PublicGameState> {\r\n    const game = await this.requireGame(gameId);\r\n    if (game.mode !== \"who_is_ai\") {\r\n      throw new GameRuleError(\"只有谁是 AI 模式需要房主开始。\");\r\n    }\r\n\r\n    const room = game.roomCode ? await this.roomRepository.get(game.roomCode) : null;\r\n    if (!room) throw new GameRuleError(\"房间不存在。\");\r\n    if (room.hostPlayerId !== hostPlayerId) {\r\n      throw new GameRuleError(\"只有房主可以开始游戏。\");\r\n    }\r\n    const minHumans = 2;\r\n    if (room.players.length < minHumans) {\r\n      throw new GameRuleError(`至少需要 ${minHumans} 名真人玩家。`);\r\n    }\r\n    if (room.players.length < room.maxHumans) {\r\n      throw new GameRuleError(`还需要 ${room.maxHumans - room.players.length} 名真人玩家加入。`);\r\n    }\r\n\r\n    syncRoomPlayersIntoPreparingGame(game, room.players.map((p) => ({ id: p.id, name: p.name })));\r\n    startWhoIsAIGame(game);\r\n    await this.autoAdvanceWhoIsAI(game);\r\n    await this.repository.save(game);\r\n    return serializePublicGame(game, hostPlayerId);\r\n  }\r\n\r\n  async createGame(mode: GameMode = \"undercover\", roomCode?: string, hostPlayerId?: string): Promise<PublicGameState> {\r\n    if (mode === \"who_is_ai\") {\r\n      if (!roomCode || !hostPlayerId) {\r\n        throw new GameRuleError(\"谁是 AI 模式需要房间码和房主 ID。\");\r\n      }\r\n\r\n      const room = await this.roomRepository.get(roomCode);\r\n      if (!room) throw new GameRuleError(\"房间不存在。\");\r\n      if (room.hostPlayerId !== hostPlayerId) throw new GameRuleError(\"只有房主可以开始游戏。\");\r\n      if (!room.gameId) {\r\n        const preparingGame = await this.createPreparingGame(roomCode, buildPreparingSlots(roomCode, room.players));\r\n        room.gameId = preparingGame.gameId;\r\n        await this.roomRepository.save(room);\r\n        return preparingGame;\r\n      }\r\n\r\n      const existingGame = await this.repository.get(room.gameId);\r\n      if (existingGame?.status === \"preparing\") {\r\n        return serializePublicGame(existingGame, hostPlayerId);\r\n      }\r\n\r\n      return this.startGame(room.gameId, hostPlayerId);\r\n    }\r\n\r\n    const game = createGameSession(mode);\r\n    await this.repository.create(game);\r\n    return serializePublicGame(game);\r\n  }\r\n\r\n  async getGame(gameId: string, requestingPlayerId?: string): Promise<PublicGameState> {\r\n    const game = await this.requireGame(gameId);\r\n    return serializePublicGame(game, requestingPlayerId);\r\n  }\r\n\r\n  async submitSpeech(gameId: string, playerId: string, content: string, requestingPlayerId?: string): Promise<PublicGameState> {\r\n    const game = await this.requireGame(gameId);\r\n    ensureSamePlayer(playerId, requestingPlayerId);\r\n    const player = getPlayer(game, playerId);\r\n    if (player.type !== \"human\") {\r\n      throw new GameRuleError(\"只能提交真人玩家发言。\");\r\n    }\r\n\r\n    const forbiddenWords = game.mode === \"who_is_ai\" ? [] : [game.civilianWord, game.undercoverWord];\r\n    const error = validatePlayerText(content, forbiddenWords, getSpeechIntensity(game.round));\r\n    if (error) throw new GameRuleError(error);\r\n\r\n    addSpeech(game, playerId, content);\r\n\r\n    if (game.mode === \"who_is_ai\") {\r\n      advanceWhoIsAITurn(game);\r\n      await this.autoAdvanceWhoIsAI(game);\r\n      await this.repository.save(game);\r\n      return serializePublicGame(game, requestingPlayerId);\r\n    }\r\n\r\n    const pendingSpeakers = getPendingAIPlayers(game, \"speech\");\r\n    if (pendingSpeakers.length > 0) {\r\n      const speechResults = await Promise.all(\r\n        pendingSpeakers.map(async (aiPlayer) => ({\r\n          aiPlayer,\r\n          speech: await withAIReplyDelay(this.ai.generateSpeech(game, aiPlayer))\r\n        }))\r\n      );\r\n      for (const { aiPlayer, speech } of speechResults) {\r\n        addSpeech(game, aiPlayer.id, speech);\r\n      }\r\n    }\r\n\r\n    moveToDiscussionIfRoundSpeechesComplete(game);\r\n    await this.repository.save(game);\r\n    return serializePublicGame(game, requestingPlayerId);\r\n  }\r\n\r\n  async submitDiscussion(gameId: string, playerId: string, content: string, requestingPlayerId?: string): Promise<PublicGameState> {\r\n    const game = await this.requireGame(gameId);\r\n    ensureSamePlayer(playerId, requestingPlayerId);\r\n    if (game.mode === \"who_is_ai\") {\r\n      throw new GameRuleError(\"谁是 AI 模式没有传统讨论阶段。\");\r\n    }\r\n\r\n    const player = getPlayer(game, playerId);\r\n    if (player.type !== \"human\") {\r\n      throw new GameRuleError(\"只能提交真人玩家讨论。\");\r\n    }\r\n\r\n    const error = validatePlayerText(content, [game.civilianWord, game.undercoverWord]);\r\n    if (error) throw new GameRuleError(error);\r\n\r\n    addDiscussion(game, playerId, content);\r\n\r\n    const pendingDiscussers = getPendingAIPlayers(game, \"discussion\");\r\n    if (pendingDiscussers.length > 0) {\r\n      const discResults = await Promise.all(\r\n        pendingDiscussers.map(async (aiPlayer) => ({\r\n          aiPlayer,\r\n          discussion: await withAIReplyDelay(this.ai.generateDiscussion(game, aiPlayer, content))\r\n        }))\r\n      );\r\n      for (const { aiPlayer, discussion } of discResults) {\r\n        addDiscussion(game, aiPlayer.id, discussion);\r\n      }\r\n    }\r\n\r\n    moveToVotingIfRoundDiscussionsComplete(game);\r\n    await this.repository.save(game);\r\n    return serializePublicGame(game, requestingPlayerId);\r\n  }\r\n\r\n  async submitVote(gameId: string, voterId: string, targetId: string, requestingPlayerId?: string): Promise<PublicGameState> {\r\n    const game = await this.requireGame(gameId);\r\n    ensureSamePlayer(voterId, requestingPlayerId);\r\n    const voter = getPlayer(game, voterId);\r\n    if (voter.type !== \"human\") {\r\n      throw new GameRuleError(\"只能提交真人玩家投票。\");\r\n    }\r\n\r\n    addVote(game, voterId, targetId);\r\n\r\n    if (game.mode === \"who_is_ai\") {\r\n      const humanPlayers = getWhoIsAIHumanPlayers(game);\r\n      const allHumansVoted = humanPlayers.every((p) =>\r\n        game.votes.some((v) => v.round === game.round && v.voterId === p.id)\r\n      );\r\n\r\n      if (allHumansVoted) {\r\n        await this.addHiddenAIVote(game);\r\n      }\r\n\r\n      advanceWhoIsAIVoteTurn(game);\r\n\r\n      // If game continues to next round, auto-advance AI turns\r\n      if (game.status === \"speaking\") {\r\n        await this.autoAdvanceWhoIsAI(game);\r\n      }\r\n\r\n      await this.repository.save(game);\r\n      return serializePublicGame(game, requestingPlayerId);\r\n    }\r\n\r\n    const pendingVoters = getPendingAIPlayers(game, \"vote\");\r\n    if (pendingVoters.length > 0) {\r\n      const voteResults = await Promise.all(\r\n        pendingVoters.map(async (aiPlayer) => ({\r\n          aiPlayer,\r\n          targetId: await this.ai.generateVote(game, aiPlayer)\r\n        }))\r\n      );\r\n      for (const { aiPlayer, targetId } of voteResults) {\r\n        addVote(game, aiPlayer.id, targetId);\r\n      }\r\n    }\r\n\r\n    resolveRoundVotes(game);\r\n    advanceAfterVoteResolution(game);\r\n    await this.autoCompleteIfHumanEliminated(game);\r\n    await this.repository.save(game);\r\n    return serializePublicGame(game, requestingPlayerId);\r\n  }\r\n\r\n  async getResult(gameId: string): Promise<GameResult> {\r\n    const game = await this.requireGame(gameId);\r\n    return serializeResult(game);\r\n  }\r\n\r\n  private async requireGame(gameId: string): Promise<GameSession> {\r\n    const game = await this.repository.get(gameId);\r\n    if (!game) {\r\n      throw new GameRuleError(\"游戏不存在。\");\r\n    }\r\n    if (game.players.length === 0) {\r\n      throw new GameRuleError(\"游戏没有玩家。\");\r\n    }\r\n    return game;\r\n  }\r\n\r\n  private async addHiddenAIVote(game: GameSession): Promise<void> {\r\n    const aiPlayers = game.players.filter(p => p.type === \"ai\" && p.alive &&\r\n      !game.votes.some(v => v.round === game.round && v.voterId === p.id));\r\n\r\n    if (aiPlayers.length === 0) return;\r\n\r\n    // Each AI votes independently in parallel\r\n    const results = await Promise.all(\r\n      aiPlayers.map(async (aiPlayer) => {\r\n        try {\r\n          const targetId = await this.ai.generateVote(game, aiPlayer);\r\n          return { aiPlayer, targetId };\r\n        } catch {\r\n          return { aiPlayer, targetId: \"\" };\r\n        }\r\n      })\r\n    );\r\n\r\n    for (const { aiPlayer, targetId } of results) {\r\n      // During tiebreak, AI vote must be restricted to tie candidates\r\n      const candidatePool = game._tiebreakRetry && game._tiebreakCandidates\r\n        ? getAlivePlayers(game).filter(p => game._tiebreakCandidates!.includes(p.id))\r\n        : getAlivePlayers(game);\r\n      const validTarget = candidatePool.find(\r\n        (p) => p.id === targetId && p.id !== aiPlayer.id\r\n      );\r\n      if (validTarget) {\r\n        addVote(game, aiPlayer.id, validTarget.id);\r\n      } else {\r\n        const fallback = candidatePool.find(p => p.id !== aiPlayer.id);\r\n        if (fallback) addVote(game, aiPlayer.id, fallback.id);\r\n      }\r\n    }\r\n  }\r\n\r\n  private async autoAdvanceWhoIsAI(game: GameSession): Promise<void> {\r\n    while (game.mode === \"who_is_ai\" && (game.status === \"speaking\" || game.status === \"questioning\")) {\r\n      const current = game.currentTurnPlayerId ? getPlayer(game, game.currentTurnPlayerId) : getNextPendingSpeaker(game);\r\n      if (!current || current.type !== \"ai\") return;\r\n\r\n      // Find all pending AI players who haven't spoken this round (in player order)\r\n      const allPendingAIs = getAlivePlayers(game)\r\n        .filter(p => p.type === \"ai\" && !game.speeches.some(\r\n          s => s.round === game.round && s.playerId === p.id\r\n        ));\r\n\r\n      if (allPendingAIs.length === 0) return;\r\n\r\n      // Generate all AI speeches in parallel — each AI is an independent player\r\n      const results = await Promise.all(\r\n        allPendingAIs.map(async (aiPlayer) => ({\r\n          aiPlayer,\r\n          speech: await withAIReplyDelay(this.ai.generateHumanLikeSpeech(game, aiPlayer))\r\n        }))\r\n      );\r\n\r\n      // Add speeches in player order to maintain turn sequence\r\n      for (const { aiPlayer, speech } of results) {\r\n        addSpeech(game, aiPlayer.id, speech);\r\n        advanceWhoIsAITurn(game);\r\n      }\r\n    }\r\n  }\r\n\r\n  private async autoCompleteIfHumanEliminated(game: GameSession): Promise<void> {\r\n    const human = getHumanPlayer(game);\r\n    while (game.status !== \"ended\" && !human.alive) {\r\n      if (game.status === \"speaking\") {\r\n        for (const aiPlayer of getPendingAIPlayers(game, \"speech\")) {\r\n          const aiSpeech = await withAIReplyDelay(this.ai.generateSpeech(game, aiPlayer));\r\n          addSpeech(game, aiPlayer.id, aiSpeech);\r\n        }\r\n        moveToDiscussionIfRoundSpeechesComplete(game);\r\n      }\r\n\r\n      if (game.status === \"discussion\") {\r\n        for (const aiPlayer of getPendingAIPlayers(game, \"discussion\")) {\r\n          const aiDiscussion = await withAIReplyDelay(this.ai.generateDiscussion(game, aiPlayer, \"我已出局，剩下你们继续判断。\"));\r\n          addDiscussion(game, aiPlayer.id, aiDiscussion);\r\n        }\r\n        moveToVotingIfRoundDiscussionsComplete(game);\r\n      }\r\n\r\n      if (game.status === \"voting\") {\r\n        for (const aiPlayer of getPendingAIPlayers(game, \"vote\")) {\r\n          const aiTargetId = await this.ai.generateVote(game, aiPlayer);\r\n          addVote(game, aiPlayer.id, aiTargetId);\r\n        }\r\n        resolveRoundVotes(game);\r\n        advanceAfterVoteResolution(game);\r\n      }\r\n    }\r\n  }\r\n}\r\n\r\ntype PendingAction = \"speech\" | \"discussion\" | \"vote\";\r\n\r\nfunction syncRoomPlayersIntoPreparingGame(game: GameSession, roomPlayers: Array<{ id: string; name: string }>): void {\r\n  for (const roomPlayer of roomPlayers) {\r\n    const target = game.players.find(p => p.id === roomPlayer.id);\r\n    if (target) {\r\n      target.name = roomPlayer.name;\r\n      target.type = \"human\";\r\n    }\r\n  }\r\n}\r\n\r\nfunction buildPreparingSlots(roomCode: string, roomPlayers: Array<{ id: string; name: string }>): Array<{ id: string; name: string }> {\r\n  const slots: Array<{ id: string; name: string }> = [];\r\n  // Human slots\r\n  for (let i = 0; i < 4; i += 1) {\r\n    slots.push(roomPlayers[i] ?? { id: `room_${roomCode}_p${i + 1}`, name: `玩家 ${i + 1}` });\r\n  }\r\n  // AI slot\r\n  slots.push({ id: `room_${roomCode}_ai`, name: \"隐藏玩家\" });\r\n  return slots;\r\n}\r\n\r\nfunction ensureSamePlayer(actionPlayerId: string, requestingPlayerId?: string): void {\r\n  if (requestingPlayerId && actionPlayerId !== requestingPlayerId) {\r\n    throw new GameRuleError(\"不能代替其他玩家操作。\");\r\n  }\r\n}\r\n\r\nfunction getPendingAIPlayers(game: GameSession, action: PendingAction): Player[] {\r\n  const aliveAIPlayers = getAlivePlayers(game).filter((player) => player.type === \"ai\");\r\n  const pending = aliveAIPlayers.filter((player) => {\r\n    if (action === \"speech\") {\r\n      return !game.speeches.some((speech) => speech.round === game.round && speech.playerId === player.id);\r\n    }\r\n\r\n    if (action === \"discussion\") {\r\n      return !game.discussions.some((discussion) => discussion.round === game.round && discussion.playerId === player.id);\r\n    }\r\n\r\n    return !game.votes.some((vote) => vote.round === game.round && vote.voterId === player.id);\r\n  });\r\n\r\n  return shufflePlayers(pending);\r\n}\r\n\r\nexport function shufflePlayers<T>(players: T[], random: () => number = Math.random): T[] {\r\n  const result = [...players];\r\n  for (let index = result.length - 1; index > 0; index -= 1) {\r\n    const swapIndex = Math.floor(random() * (index + 1));\r\n    [result[index], result[swapIndex]] = [result[swapIndex], result[index]];\r\n  }\r\n  return result;\r\n}\r\n\r\nasync function withAIReplyDelay<T>(result: Promise<T>): Promise<T> {\r\n  const [value] = await Promise.all([result, wait(randomAIReplyDelayMs())]);\r\n  return value;\r\n}\r\n\r\nfunction randomAIReplyDelayMs(): number {\r\n  const min = readDelayEnv(\"AI_REPLY_DELAY_MIN_MS\", defaultAIReplyDelayMinMs);\r\n  const max = readDelayEnv(\"AI_REPLY_DELAY_MAX_MS\", defaultAIReplyDelayMaxMs);\r\n  const lower = Math.max(0, Math.min(min, max));\r\n  const upper = Math.max(lower, Math.max(min, max));\r\n\r\n  return Math.round(lower + Math.random() * (upper - lower));\r\n}\r\n\r\nfunction readDelayEnv(key: string, fallback: number): number {\r\n  const value = Number(process.env[key]);\r\n  return Number.isFinite(value) && value >= 0 ? value : fallback;\r\n}\r\n\r\nfunction wait(ms: number): Promise<void> {\r\n  return new Promise((resolve) => setTimeout(resolve, ms));\r\n}\r\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/server/services/game.service.ts b/server/services/game.service.ts
+--- a/server/services/game.service.ts	(revision b73d729d159fa629e53ae8214ca12da6c4d37f8d)
++++ b/server/services/game.service.ts	(date 1782904878052)
+@@ -203,16 +203,9 @@
+     }
+ 
+     const pendingSpeakers = getPendingAIPlayers(game, "speech");
+-    if (pendingSpeakers.length > 0) {
+-      const speechResults = await Promise.all(
+-        pendingSpeakers.map(async (aiPlayer) => ({
+-          aiPlayer,
+-          speech: await withAIReplyDelay(this.ai.generateSpeech(game, aiPlayer))
+-        }))
+-      );
+-      for (const { aiPlayer, speech } of speechResults) {
+-        addSpeech(game, aiPlayer.id, speech);
+-      }
++    for (const aiPlayer of pendingSpeakers) {
++      const speech = await withAIReplyDelay(this.ai.generateSpeech(game, aiPlayer));
++      addSpeech(game, aiPlayer.id, speech);
+     }
+ 
+     moveToDiscussionIfRoundSpeechesComplete(game);
+@@ -238,16 +231,9 @@
+     addDiscussion(game, playerId, content);
+ 
+     const pendingDiscussers = getPendingAIPlayers(game, "discussion");
+-    if (pendingDiscussers.length > 0) {
+-      const discResults = await Promise.all(
+-        pendingDiscussers.map(async (aiPlayer) => ({
+-          aiPlayer,
+-          discussion: await withAIReplyDelay(this.ai.generateDiscussion(game, aiPlayer, content))
+-        }))
+-      );
+-      for (const { aiPlayer, discussion } of discResults) {
+-        addDiscussion(game, aiPlayer.id, discussion);
+-      }
++    for (const aiPlayer of pendingDiscussers) {
++      const discussion = await withAIReplyDelay(this.ai.generateDiscussion(game, aiPlayer, content));
++      addDiscussion(game, aiPlayer.id, discussion);
+     }
+ 
+     moveToVotingIfRoundDiscussionsComplete(game);
+Index: server/ai/ai-output-validator.ts
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>import type { SpeechIntensity } from \"../../shared/game-types\";\r\n\r\nconst nonPlayerPhrases = [\r\n  \"Thinking Process\",\r\n  \"Analyze\",\r\n  \"根据记录\",\r\n  \"从逻辑上\",\r\n  \"综上\",\r\n  \"作为\",\r\n  \"我会生成\",\r\n  \"这句话\",\r\n  \"输出\",\r\n  \"玩家台词\",\r\n  \"JSON\",\r\n  \"system\",\r\n  \"assistant\",\r\n  \"我词\",\r\n  \"我的词\",\r\n  \"词牌是\",\r\n  \"答案是\",\r\n  \"我拿到的是\",\r\n  \"我是 AI\",\r\n  \"我是AI\",\r\n  \"作为 AI\",\r\n  \"作为AI\",\r\n  \"模型\",\r\n  \"提示词\"\r\n];\r\n\r\nexport function validatePlayerText(\r\n  content: string,\r\n  forbiddenWords: string[],\r\n  intensity?: SpeechIntensity,\r\n  recentContents: string[] = []\r\n): string | null {\r\n  const normalized = content.trim();\r\n\r\n  if (!normalized) {\r\n    return \"内容不能为空。\";\r\n  }\r\n\r\n  if (normalized.length > maxLengthForIntensity(intensity)) {\r\n    return \"发言太长，不像真实玩家的临场发言。\";\r\n  }\r\n\r\n  if (containsForbiddenWord(normalized, forbiddenWords)) {\r\n    return \"不能直接说出词牌或明显答案。\";\r\n  }\r\n\r\n  if (nonPlayerPhrases.some((phrase) => normalized.includes(phrase))) {\r\n    return \"发言不能像模型分析或系统说明。\";\r\n  }\r\n\r\n  if (isRepeatedText(normalized, recentContents)) {\r\n    return \"发言和前面内容太重复。\";\r\n  }\r\n\r\n  return null;\r\n}\r\n\r\nexport function containsForbiddenWord(content: string, words: string[]): boolean {\r\n  return words.filter(Boolean).some((word) => content.includes(word));\r\n}\r\n\r\nexport function cleanAIText(content: string): string {\r\n  return content\r\n    // Remove thinking/reasoning XML blocks (various formats)\r\n    .replace(/<thinking>[\\s\\S]*?<\\/thinking>/gi, \"\")\r\n    .replace(/<reasoning>[\\s\\S]*?<\\/reasoning>/gi, \"\")\r\n    .replace(/<thought>[\\s\\S]*?<\\/thought>/gi, \"\")\r\n    .replace(/<analysis>[\\s\\S]*?<\\/analysis>/gi, \"\")\r\n    // Remove markdown code blocks\r\n    .replace(/^```(?:json|text)?\\s*/i, \"\")\r\n    .replace(/```$/g, \"\")\r\n    // Remove role prefixes\r\n    .replace(/^(AI\\s*\\d+|玩家|我方|发言|回复|助手|assistant)[：: \\t]*/gim, \"\")\r\n    // Filter out analysis/thinking lines\r\n    .split(\"\\n\")\r\n    .filter(line => {\r\n      const t = line.trim();\r\n      if (!t) return false;\r\n      // English thinking patterns\r\n      if (/^(Let me|I need|I should|First,|Then,|The user|Based on|Looking at|Analyzing|This is|My response)/i.test(t)) return false;\r\n      // Chinese thinking patterns (be specific, don't over-filter)\r\n      if (/^(我需要|让我来分析|根据记录|综合来看|分析一下[:：]|思考[:：]|推理[:：]|第一步|第二步)/.test(t)) return false;\r\n      return true;\r\n    })\r\n    .join(\" \")\r\n    // Normalize whitespace\r\n    .replace(/\\s+/g, \" \")\r\n    .trim()\r\n    // Remove surrounding quotes (ASCII and smart)\r\n    .replace(/^[\"“”‘’]+|[\"“”‘’]+$/g, \"\")\r\n    .trim()\r\n    .slice(0, 96);\r\n}\r\n\r\nexport function isRepeatedText(content: string, recentContents: string[]): boolean {\r\n  const normalized = normalizeForRepeat(content);\r\n  if (normalized.length < 8) return false;\r\n\r\n  return recentContents\r\n    .map(normalizeForRepeat)\r\n    .filter((item) => item.length >= 8)\r\n    .some((item) => item === normalized || overlapRatio(item, normalized) >= 0.82);\r\n}\r\n\r\nfunction normalizeForRepeat(content: string): string {\r\n  return content.replace(/[，。！？、,.!?\\s]/g, \"\").trim();\r\n}\r\n\r\nfunction overlapRatio(a: string, b: string): number {\r\n  const shorter = a.length <= b.length ? a : b;\r\n  const longer = a.length > b.length ? a : b;\r\n  let overlap = 0;\r\n\r\n  for (const char of shorter) {\r\n    if (longer.includes(char)) overlap += 1;\r\n  }\r\n\r\n  return overlap / shorter.length;\r\n}\r\n\r\nfunction maxLengthForIntensity(intensity?: SpeechIntensity): number {\r\n  if (intensity === \"vague\") return 48;\r\n  if (intensity === \"medium\") return 58;\r\n  return 72;\r\n}\r\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/server/ai/ai-output-validator.ts b/server/ai/ai-output-validator.ts
+--- a/server/ai/ai-output-validator.ts	(revision b73d729d159fa629e53ae8214ca12da6c4d37f8d)
++++ b/server/ai/ai-output-validator.ts	(date 1782904753763)
+@@ -102,23 +102,33 @@
+   return recentContents
+     .map(normalizeForRepeat)
+     .filter((item) => item.length >= 8)
+-    .some((item) => item === normalized || overlapRatio(item, normalized) >= 0.82);
++    .some((item) => item === normalized || item.includes(normalized) || normalized.includes(item) || jaccardSimilarity(item, normalized) >= 0.72);
+ }
+ 
+ function normalizeForRepeat(content: string): string {
+   return content.replace(/[，。！？、,.!?\s]/g, "").trim();
+ }
+ 
+-function overlapRatio(a: string, b: string): number {
+-  const shorter = a.length <= b.length ? a : b;
+-  const longer = a.length > b.length ? a : b;
+-  let overlap = 0;
++function jaccardSimilarity(a: string, b: string): number {
++  const left = toBigrams(a);
++  const right = toBigrams(b);
++  if (left.size === 0 || right.size === 0) return 0;
++
++  let intersection = 0;
++  for (const item of left) {
++    if (right.has(item)) intersection += 1;
++  }
+ 
+-  for (const char of shorter) {
+-    if (longer.includes(char)) overlap += 1;
+-  }
++  return intersection / (left.size + right.size - intersection);
++}
+ 
+-  return overlap / shorter.length;
++function toBigrams(value: string): Set<string> {
++  if (value.length <= 2) return new Set([value]);
++  const result = new Set<string>();
++  for (let index = 0; index < value.length - 1; index += 1) {
++    result.add(value.slice(index, index + 2));
++  }
++  return result;
+ }
+ 
+ function maxLengthForIntensity(intensity?: SpeechIntensity): number {
+Index: server/ai/openai-ai-provider.ts
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>import type { AIDiscussionInput, AIHumanLikeSpeechInput, AISpeechInput, AIVoteInput } from \"./ai-types\";\r\nimport type { OpenAIModelConfig } from \"./ai-config\";\r\nimport type { AIProvider } from \"./ai-provider\";\r\nimport {\r\n  buildDiscussionMessages,\r\n  buildHumanLikeSpeechMessages,\r\n  buildSpeechMessages,\r\n  buildVoteMessages,\r\n  type OpenAIChatMessage\r\n} from \"./ai-prompts\";\r\n\r\ninterface ChatCompletionResponse {\r\n  choices?: Array<{\r\n    message?: {\r\n      content?: string | null;\r\n      reasoning_content?: string | null;\r\n    };\r\n  }>;\r\n}\r\n\r\nexport class OpenAICompatibleProvider implements AIProvider {\r\n  constructor(private readonly config: OpenAIModelConfig) {\r\n    if (!config.apiKey) {\r\n      throw new Error(\"使用 OpenAI AI_PROVIDER 时必须配置 OPENAI_API_KEY。\");\r\n    }\r\n  }\r\n\r\n  generateSpeech(input: AISpeechInput): Promise<string> {\r\n    return this.createChatCompletion(this.config.speechModel, buildSpeechMessages(input));\r\n  }\r\n\r\n  generateDiscussion(input: AIDiscussionInput): Promise<string> {\r\n    return this.createChatCompletion(this.config.discussionModel, buildDiscussionMessages(input));\r\n  }\r\n\r\n  generateHumanLikeSpeech(input: AIHumanLikeSpeechInput): Promise<string> {\r\n    return this.createChatCompletion(this.config.speechModel, buildHumanLikeSpeechMessages(input), {\r\n      temperature: 0.85\r\n    });\r\n  }\r\n\r\n  async generateTopic(): Promise<string> {\r\n    return this.createChatCompletion(this.config.speechModel, [\r\n      {\r\n        role: \"system\",\r\n        content: \"你是一个聚会游戏的话题生成器。生成一个适合朋友聊天的话题，要开放、有趣、能让人聊起来。只输出话题本身（一行中文，15-30字），不要解释、不要引号、不要编号。例如：如果周末只剩半天你会怎么安排。不要重复之前生成过的。\"\r\n      },\r\n      { role: \"user\", content: \"给我一个新鲜的聚会聊天话题。\" }\r\n    ], { temperature: 1.0 });\r\n  }\r\n\r\n  async generateVote(input: AIVoteInput): Promise<string> {\r\n    const content = await this.createChatCompletion(this.config.voteModel, buildVoteMessages(input), {\r\n      temperature: 0.1\r\n    });\r\n    return parseVoteTargetId(content);\r\n  }\r\n\r\n  private async createChatCompletion(\r\n    model: string,\r\n    messages: OpenAIChatMessage[],\r\n    options: { responseFormat?: { type: \"json_object\" }; temperature?: number } = {}\r\n  ): Promise<string> {\r\n    const urls = buildChatCompletionUrls(this.config.baseUrl);\r\n    const errors: string[] = [];\r\n    console.log(`[AI] 调用模型: ${model}, 尝试 URL: ${urls.join(\", \")}`);\r\n\r\n    for (const url of urls) {\r\n      try {\r\n        console.log(`[AI] 请求: ${url}`);\r\n        return await this.requestChatCompletion(url, model, messages, options);\r\n      } catch (error) {\r\n        const message = error instanceof Error ? error.message : String(error);\r\n        console.error(`[AI] 失败: ${url} — ${message}`);\r\n        errors.push(message);\r\n        if (!message.includes(\"HTTP 404\")) {\r\n          throw new Error(message);\r\n        }\r\n      }\r\n    }\r\n\r\n    throw new Error(`所有 API 端点均失败: ${errors.join(\"；\")}`);\r\n  }\r\n\r\n  private async requestChatCompletion(\r\n    url: string,\r\n    model: string,\r\n    messages: OpenAIChatMessage[],\r\n    options: { responseFormat?: { type: \"json_object\" }; temperature?: number }\r\n  ): Promise<string> {\r\n    const controller = new AbortController();\r\n    const timeout = setTimeout(() => controller.abort(), this.config.timeoutMs);\r\n\r\n    try {\r\n      const response = await fetch(url, {\r\n        method: \"POST\",\r\n        headers: {\r\n          Authorization: `Bearer ${this.config.apiKey}`,\r\n          \"Content-Type\": \"application/json\"\r\n        },\r\n        body: JSON.stringify({\r\n          model,\r\n          messages,\r\n          temperature: options.temperature ?? 0.7,\r\n          max_tokens: 512,\r\n          ...(options.responseFormat ? { response_format: options.responseFormat } : {})\r\n        }),\r\n        signal: controller.signal\r\n      });\r\n\r\n      const payload = await response.json().catch(() => ({}));\r\n      if (!response.ok) {\r\n        throw new Error(readOpenAIError(payload, response.status, url, model));\r\n      }\r\n\r\n      const data = payload as ChatCompletionResponse;\r\n      const content = data.choices?.[0]?.message?.content?.trim();\r\n      if (!content) {\r\n        throw new Error(\"AI 响应没有可展示内容。\");\r\n      }\r\n\r\n      return content;\r\n    } finally {\r\n      clearTimeout(timeout);\r\n    }\r\n  }\r\n}\r\n\r\nexport function parseVoteTargetId(content: string): string {\r\n  const trimmed = content.trim();\r\n\r\n  try {\r\n    const parsed = JSON.parse(trimmed) as { targetId?: unknown };\r\n    if (typeof parsed.targetId === \"string\") {\r\n      return parsed.targetId.trim();\r\n    }\r\n  } catch {\r\n    // 兼容模型偶尔没有严格返回 JSON 的情况，后续仍会由 Orchestrator 校验候选 ID。\r\n  }\r\n\r\n  const idMatch = trimmed.match(/(?:human|ai|p)_\\d+/);\r\n  return idMatch?.[0] ?? trimmed;\r\n}\r\n\r\nfunction readOpenAIError(payload: unknown, status: number, url: string, model: string): string {\r\n  const prefix = `AI 接口请求失败：HTTP ${status}，url=${url}，model=${model}`;\r\n  if (isRecord(payload)) {\r\n    const error = payload.error;\r\n    if (isRecord(error) && typeof error.message === \"string\") {\r\n      return `${prefix}，message=${error.message}`;\r\n    }\r\n\r\n    const message = payload.message;\r\n    if (typeof message === \"string\") {\r\n      return `${prefix}，message=${message}`;\r\n    }\r\n  }\r\n\r\n  return `${prefix}。`;\r\n}\r\n\r\nfunction buildChatCompletionUrls(baseUrl: string): string[] {\r\n  const normalized = baseUrl.replace(/\\/$/, \"\");\r\n  const primary = `${normalized}/chat/completions`;\r\n  if (normalized.endsWith(\"/v1\")) {\r\n    return [primary];\r\n  }\r\n\r\n  return [`${normalized}/v1/chat/completions`, primary];\r\n}\r\n\r\nfunction isRecord(value: unknown): value is Record<string, unknown> {\r\n  return typeof value === \"object\" && value !== null;\r\n}\r\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/server/ai/openai-ai-provider.ts b/server/ai/openai-ai-provider.ts
+--- a/server/ai/openai-ai-provider.ts	(revision b73d729d159fa629e53ae8214ca12da6c4d37f8d)
++++ b/server/ai/openai-ai-provider.ts	(date 1782904864160)
+@@ -26,11 +26,11 @@
+   }
+ 
+   generateSpeech(input: AISpeechInput): Promise<string> {
+-    return this.createChatCompletion(this.config.speechModel, buildSpeechMessages(input));
++    return this.createChatCompletion(this.getPlayerModel(input.selfPlayerId, this.config.speechModel), buildSpeechMessages(input));
+   }
+ 
+   generateDiscussion(input: AIDiscussionInput): Promise<string> {
+-    return this.createChatCompletion(this.config.discussionModel, buildDiscussionMessages(input));
++    return this.createChatCompletion(this.getPlayerModel(input.selfPlayerId, this.config.discussionModel), buildDiscussionMessages(input));
+   }
+ 
+   generateHumanLikeSpeech(input: AIHumanLikeSpeechInput): Promise<string> {
+@@ -50,12 +50,16 @@
+   }
+ 
+   async generateVote(input: AIVoteInput): Promise<string> {
+-    const content = await this.createChatCompletion(this.config.voteModel, buildVoteMessages(input), {
++    const content = await this.createChatCompletion(this.getPlayerModel(input.selfPlayerId, this.config.voteModel), buildVoteMessages(input), {
+       temperature: 0.1
+     });
+     return parseVoteTargetId(content);
+   }
+ 
++  private getPlayerModel(playerId: string, fallbackModel: string): string {
++    return this.config.playerModels[playerId] ?? fallbackModel;
++  }
++
+   private async createChatCompletion(
+     model: string,
+     messages: OpenAIChatMessage[],
+Index: server/ai/ai-orchestrator.service.ts
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>import type { Discussion, GameSession, Player, Speech, SpeechIntensity } from \"../../shared/game-types\";\r\nimport { getSpeechIntensity } from \"../domain/speech-intensity\";\r\nimport { cleanAIText, validatePlayerText } from \"./ai-output-validator\";\r\nimport type { AIPublicPlayer } from \"./ai-types\";\r\nimport type { AIProvider } from \"./ai-provider\";\r\n\r\nexport class AIOrchestrator {\r\n  constructor(private readonly provider: AIProvider) {}\r\n\r\n  async generateTopic(): Promise<string> {\r\n    if (!this.provider.generateTopic) {\r\n      return \"如果周末只剩半天，你会怎么安排？\";\r\n    }\r\n    return this.provider.generateTopic();\r\n  }\r\n\r\n  async generateSpeech(game: GameSession, aiPlayer: Player): Promise<string> {\r\n    const input = {\r\n      role: aiPlayer.role,\r\n      word: aiPlayer.word,\r\n      round: game.round,\r\n      intensity: getSpeechIntensity(game.round),\r\n      selfPlayerId: aiPlayer.id,\r\n      alivePlayers: toPublicAlivePlayers(game),\r\n      speechHistory: game.speeches,\r\n      discussionHistory: game.discussions,\r\n      voteHistory: game.votes\r\n    };\r\n\r\n    return this.withTextRetry(\r\n      () => this.provider.generateSpeech(input),\r\n      [game.civilianWord, game.undercoverWord],\r\n      input.intensity,\r\n      fallbackSpeech(input.intensity),\r\n      getRecentTextContents(game.speeches, game.round)\r\n    );\r\n  }\r\n\r\n  async generateDiscussion(game: GameSession, aiPlayer: Player, userMessage: string): Promise<string> {\r\n    const input = {\r\n      role: aiPlayer.role,\r\n      word: aiPlayer.word,\r\n      round: game.round,\r\n      selfPlayerId: aiPlayer.id,\r\n      alivePlayers: toPublicAlivePlayers(game),\r\n      speechHistory: game.speeches,\r\n      discussionHistory: game.discussions,\r\n      voteHistory: game.votes,\r\n      userMessage\r\n    };\r\n\r\n    return this.withTextRetry(\r\n      () => this.provider.generateDiscussion(input),\r\n      [game.civilianWord, game.undercoverWord],\r\n      undefined,\r\n      \"我先保留判断，看看后面谁更矛盾。\",\r\n      getRecentTextContents([...game.speeches, ...game.discussions], game.round)\r\n    );\r\n  }\r\n\r\n  async generateVote(game: GameSession, aiPlayer: Player): Promise<string> {\r\n    const candidates = toPublicAlivePlayers(game).filter((player) => player.id !== aiPlayer.id);\r\n    const input = {\r\n      role: aiPlayer.role,\r\n      word: aiPlayer.word,\r\n      round: game.round,\r\n      selfPlayerId: aiPlayer.id,\r\n      alivePlayers: toPublicAlivePlayers(game),\r\n      candidates,\r\n      speechHistory: game.speeches,\r\n      discussionHistory: game.discussions,\r\n      voteHistory: game.votes\r\n    };\r\n\r\n    const result = await this.safeGenerateVote(input);\r\n    if (candidates.some((candidate) => candidate.id === result)) {\r\n      return result;\r\n    }\r\n\r\n    return candidates[0]?.id ?? \"\";\r\n  }\r\n\r\n  async generateHumanLikeSpeech(game: GameSession, aiPlayer: Player): Promise<string> {\r\n    const input = {\r\n      selfPlayerId: aiPlayer.id,\r\n      topic: game.topic,\r\n      phase: game.status === \"questioning\" ? \"questioning\" as const : \"speaking\" as const,\r\n      alivePlayers: toPublicAlivePlayers(game),\r\n      speechHistory: game.speeches,\r\n      voteHistory: game.votes\r\n    };\r\n\r\n    return this.withTextRetry(\r\n      () => this.provider.generateHumanLikeSpeech?.(input) ?? Promise.resolve(fallbackHumanLikeSpeech(input.phase)),\r\n      [],\r\n      undefined,\r\n      fallbackHumanLikeSpeech(input.phase),\r\n      getRecentTextContents(game.speeches, game.round)\r\n    );\r\n  }\r\n\r\n  private async withTextRetry(\r\n    generate: () => Promise<string>,\r\n    forbiddenWords: string[],\r\n    intensity: SpeechIntensity | undefined,\r\n    fallback: string,\r\n    recentContents: string[]\r\n  ): Promise<string> {\r\n    for (let attempt = 0; attempt < 4; attempt += 1) {\r\n      const content = await safeGenerateText(generate);\r\n      if (!content) continue;\r\n\r\n      const error = validatePlayerText(content, forbiddenWords, intensity, recentContents);\r\n      if (!error) return content;\r\n    }\r\n\r\n    return fallback;\r\n  }\r\n\r\n  private async safeGenerateVote(input: Parameters<AIProvider[\"generateVote\"]>[0]): Promise<string> {\r\n    try {\r\n      return (await this.provider.generateVote(input)).trim();\r\n    } catch (error) {\r\n      console.warn(readAIWarning(error));\r\n      return \"\";\r\n    }\r\n  }\r\n}\r\n\r\nfunction toPublicAlivePlayers(game: GameSession): AIPublicPlayer[] {\r\n  return game.players.filter((player) => player.alive).map(({ id, name, type, alive }) => ({ id, name, type, alive }));\r\n}\r\n\r\nfunction getRecentTextContents(items: Array<Speech | Discussion>, round: number): string[] {\r\n  return items\r\n    .filter((item) => item.round >= round - 1)\r\n    .slice(-10)\r\n    .map((item) => item.content);\r\n}\r\n\r\nfunction fallbackSpeech(intensity: SpeechIntensity): string {\r\n  if (intensity === \"vague\") return \"我先说保守点，这个挺日常的。\";\r\n  if (intensity === \"medium\") return \"我补一点，它和生活习惯有点关系。\";\r\n  return \"我更想看大家前后有没有矛盾。\";\r\n}\r\n\r\nfunction fallbackHumanLikeSpeech(phase: \"speaking\" | \"questioning\"): string {\r\n  return phase === \"questioning\" ? \"我有点怀疑说得太顺的人。\" : \"我先随便说下，感觉挺看习惯的。\";\r\n}\r\n\r\nasync function safeGenerateText(generate: () => Promise<string>): Promise<string | null> {\r\n  try {\r\n    return cleanAIText(await generate());\r\n  } catch (error) {\r\n    console.warn(readAIWarning(error));\r\n    return null;\r\n  }\r\n}\r\n\r\nfunction readAIWarning(error: unknown): string {\r\n  if (error instanceof Error) {\r\n    return `AI 生成失败，已使用兜底策略：${error.message}`;\r\n  }\r\n\r\n  return \"AI 生成失败，已使用兜底策略。\";\r\n}\r\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/server/ai/ai-orchestrator.service.ts b/server/ai/ai-orchestrator.service.ts
+--- a/server/ai/ai-orchestrator.service.ts	(revision b73d729d159fa629e53ae8214ca12da6c4d37f8d)
++++ b/server/ai/ai-orchestrator.service.ts	(date 1782904687000)
+@@ -31,7 +31,7 @@
+       () => this.provider.generateSpeech(input),
+       [game.civilianWord, game.undercoverWord],
+       input.intensity,
+-      fallbackSpeech(input.intensity),
++      (recentContents) => fallbackSpeech(input.intensity, aiPlayer.id, game.round, recentContents),
+       getRecentTextContents(game.speeches, game.round)
+     );
+   }
+@@ -53,7 +53,7 @@
+       () => this.provider.generateDiscussion(input),
+       [game.civilianWord, game.undercoverWord],
+       undefined,
+-      "我先保留判断，看看后面谁更矛盾。",
++      (recentContents) => fallbackDiscussion(aiPlayer.id, game.round, recentContents),
+       getRecentTextContents([...game.speeches, ...game.discussions], game.round)
+     );
+   }
+@@ -94,7 +94,7 @@
+       () => this.provider.generateHumanLikeSpeech?.(input) ?? Promise.resolve(fallbackHumanLikeSpeech(input.phase)),
+       [],
+       undefined,
+-      fallbackHumanLikeSpeech(input.phase),
++      () => fallbackHumanLikeSpeech(input.phase),
+       getRecentTextContents(game.speeches, game.round)
+     );
+   }
+@@ -103,18 +103,20 @@
+     generate: () => Promise<string>,
+     forbiddenWords: string[],
+     intensity: SpeechIntensity | undefined,
+-    fallback: string,
++    fallback: (recentContents: string[]) => string,
+     recentContents: string[]
+   ): Promise<string> {
++    const rejectedContents = [...recentContents];
+     for (let attempt = 0; attempt < 4; attempt += 1) {
+       const content = await safeGenerateText(generate);
+       if (!content) continue;
+ 
+-      const error = validatePlayerText(content, forbiddenWords, intensity, recentContents);
++      const error = validatePlayerText(content, forbiddenWords, intensity, rejectedContents);
+       if (!error) return content;
++      rejectedContents.push(content);
+     }
+ 
+-    return fallback;
++    return fallback(rejectedContents);
+   }
+ 
+   private async safeGenerateVote(input: Parameters<AIProvider["generateVote"]>[0]): Promise<string> {
+@@ -138,16 +140,71 @@
+     .map((item) => item.content);
+ }
+ 
+-function fallbackSpeech(intensity: SpeechIntensity): string {
+-  if (intensity === "vague") return "我先说保守点，这个挺日常的。";
+-  if (intensity === "medium") return "我补一点，它和生活习惯有点关系。";
+-  return "我更想看大家前后有没有矛盾。";
++function fallbackSpeech(intensity: SpeechIntensity, playerId: string, round: number, recentContents: string[]): string {
++  const pool =
++    intensity === "vague"
++      ? [
++          "我先说保守点，这个挺日常的。",
++          "这个东西不算冷门，大家应该都接触过。",
++          "我觉得它更偏生活里常见的东西。",
++          "先不说太细，它和日常习惯有关。"
++        ]
++      : intensity === "medium"
++        ? [
++            "我补一点，它和生活习惯有点关系。",
++            "不同人接触它的频率应该不太一样。",
++            "它通常不是特别正式的场景才会出现。",
++            "我感觉它更像平时顺手会用到的东西。"
++          ]
++        : [
++            "我更想看大家前后有没有矛盾。",
++            "我会先盯一下谁一直不给有效信息。",
++            "刚才有些说法太泛了，我先记一下。",
++            "我现在更怀疑描述突然转方向的人。"
++          ];
++
++  return pickNonRepeatedFallback(pool, playerId, round, recentContents);
++}
++
++function fallbackDiscussion(playerId: string, round: number, recentContents: string[]): string {
++  return pickNonRepeatedFallback(
++    [
++      "我先保留判断，看看后面谁更矛盾。",
++      "我现在不急着定，先看谁解释得更别扭。",
++      "刚才有几句都偏空，我会重点看信息量。",
++      "我觉得可以先盯一下前后说法变动的人。",
++      "我先不跟票，看看有没有人被带节奏。"
++    ],
++    playerId,
++    round,
++    recentContents
++  );
+ }
+ 
+ function fallbackHumanLikeSpeech(phase: "speaking" | "questioning"): string {
+   return phase === "questioning" ? "我有点怀疑说得太顺的人。" : "我先随便说下，感觉挺看习惯的。";
+ }
+ 
++function pickNonRepeatedFallback(pool: string[], playerId: string, round: number, recentContents: string[]): string {
++  const start = (stableNumber(playerId) + round) % pool.length;
++  for (let offset = 0; offset < pool.length; offset += 1) {
++    const candidate = pool[(start + offset) % pool.length];
++    if (!validatePlayerText(candidate, [], undefined, recentContents)) {
++      return candidate;
++    }
++  }
++
++  return pool[start];
++}
++
++function stableNumber(value: string): number {
++  let hash = 0;
++  for (let index = 0; index < value.length; index += 1) {
++    hash = (hash * 31 + value.charCodeAt(index)) | 0;
++  }
++  return Math.abs(hash);
++}
++
+ async function safeGenerateText(generate: () => Promise<string>): Promise<string | null> {
+   try {
+     return cleanAIText(await generate());
+Index: server/ai/ai-provider.test.ts
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>import assert from \"node:assert/strict\";\r\nimport { loadAIConfig } from \"./ai-config\";\r\nimport { cleanAIText, isRepeatedText, validatePlayerText } from \"./ai-output-validator\";\r\nimport { buildHumanLikeSpeechMessages, buildSpeechMessages, buildVoteMessages } from \"./ai-prompts\";\r\nimport { parseVoteTargetId } from \"./openai-ai-provider\";\r\nimport { AIOrchestrator } from \"./ai-orchestrator.service\";\r\nimport type { AIProvider } from \"./ai-provider\";\r\nimport type { AIDiscussionInput, AIHumanLikeSpeechInput, AISpeechInput, AIVoteInput } from \"./ai-types\";\r\nimport { GameService, shufflePlayers } from \"../services/game.service\";\r\nimport type { GameRepository } from \"../repositories/game.repository\";\r\nimport type { RoomRepository } from \"../repositories/room.repository\";\r\nimport type { Room } from \"../../shared/room-types\";\r\nimport type { GameSession } from \"../../shared/game-types\";\r\n\r\nconst speechInput: AISpeechInput = {\r\n  role: \"civilian\",\r\n  word: \"牛奶\",\r\n  round: 1,\r\n  intensity: \"vague\",\r\n  selfPlayerId: \"ai_2\",\r\n  alivePlayers: [\r\n    { id: \"human_1\", name: \"你\", type: \"human\", alive: true },\r\n    { id: \"ai_1\", name: \"AI 1\", type: \"ai\", alive: true },\r\n    { id: \"ai_2\", name: \"AI 2\", type: \"ai\", alive: true },\r\n    { id: \"ai_3\", name: \"AI 3\", type: \"ai\", alive: true }\r\n  ],\r\n  speechHistory: [],\r\n  discussionHistory: [],\r\n  voteHistory: []\r\n};\r\n\r\nconst voteInput: AIVoteInput = {\r\n  ...speechInput,\r\n  candidates: [{ id: \"human_1\", name: \"你\", type: \"human\", alive: true }]\r\n};\r\n\r\nassert.equal(parseVoteTargetId('{\"targetId\":\"ai_2\"}'), \"ai_2\");\r\nassert.equal(parseVoteTargetId(\"我投 ai_3\"), \"ai_3\");\r\nassert.equal(parseVoteTargetId(\"p2\"), \"p2\");\r\n\r\nassert.equal(cleanAIText(\"  “我先观察一下” \"), \"我先观察一下\");\r\nassert.equal(cleanAIText(\"AI 2：我先保守一点\"), \"我先保守一点\");\r\nassert.equal(validatePlayerText(\"这个答案是牛奶\", [\"牛奶\"], \"specific\"), \"不能直接说出词牌或明显答案。\");\r\nassert.equal(validatePlayerText(\"它是白色的\", [\"牛奶\"], \"vague\"), null);\r\nassert.equal(validatePlayerText(\"Thinking Process: 我先分析\", [\"牛奶\"], \"specific\"), \"发言不能像模型分析或系统说明。\");\r\nassert.equal(validatePlayerText(\"我是 AI，我来伪装\", [], \"specific\"), \"发言不能像模型分析或系统说明。\");\r\nassert.equal(validatePlayerText(\"我先说保守点，它挺日常的\", [\"牛奶\"], \"vague\"), null);\r\n\r\nassert.equal(isRepeatedText(\"我先说保守点，它挺日常的\", [\"我先说保守点，它挺日常的\"]), true);\r\nassert.equal(isRepeatedText(\"我觉得这个更偏生活里常见的东西\", [\"我先说保守点，它挺日常的\"]), false);\r\n\r\nconst speechSystemPrompt = buildSpeechMessages(speechInput)[0].content;\r\nassert.ok(speechSystemPrompt.includes('AI 2'));\r\nassert.ok(speechSystemPrompt.includes('不要重复别人刚说过的话'));\r\nassert.ok(speechSystemPrompt.includes('绝对禁止说出自己的词牌'));\r\nconst voteSys = buildVoteMessages(voteInput)[0].content;\r\nassert.ok(voteSys.includes('targetId'));\r\n\r\nconst humanLikePrompt = buildHumanLikeSpeechMessages({\r\n  selfPlayerId: 'p2',\r\n  topic: '周末只剩半天',\r\n  phase: 'speaking',\r\n  alivePlayers: [\r\n    { id: 'p1', name: 'player1', type: 'human', alive: true },\r\n    { id: 'p2', name: 'player2', type: 'ai', alive: true }\r\n  ],\r\n  speechHistory: [],\r\n  voteHistory: []\r\n})[0].content;\r\nassert.ok(humanLikePrompt.includes('藏了一个AI'));\r\nassert.ok(humanLikePrompt.includes('话题是'));\r\nassert.ok(humanLikePrompt.includes('我不是AI'));\r\nassert.ok(humanLikePrompt.includes('你更像AI'));\r\nassert.ok(humanLikePrompt.includes('绝对不提模型'));\r\n\r\nassert.deepEqual(\r\n  shufflePlayers([\"ai_1\", \"ai_2\", \"ai_3\"], createFixedRandom([0.1, 0.8])),\r\n  [\"ai_3\", \"ai_2\", \"ai_1\"]\r\n);\r\n\r\nconst config = loadAIConfig({\r\n  AI_PROVIDER: \"openai\",\r\n  OPENAI_API_KEY: \"test-key\",\r\n  OPENAI_MODEL: \"base-model\",\r\n  OPENAI_VOTE_MODEL: \"vote-model\",\r\n  AI_TIMEOUT_MS: \"3000\"\r\n});\r\nassert.equal(config.provider, \"openai\");\r\nassert.equal(config.speechModel, \"base-model\");\r\nassert.equal(config.discussionModel, \"base-model\");\r\nassert.equal(config.voteModel, \"vote-model\");\r\nassert.equal(config.timeoutMs, 3000);\r\n\r\nasync function testWhoIsAIFlow() {\r\n  const repository = new MemoryRepository();\r\n  const roomRepository = new MemoryRoomRepository();\r\n  const roomCode = \"9999\";\r\n  const hostPlayerId = `room_${roomCode}_host`;\r\n\r\n  const room: Room = {\r\n    roomCode,\r\n    hostPlayerId,\r\n    maxHumans: 3,\r\n    topic: \"测试话题\",\r\n    players: [\r\n      { id: hostPlayerId, name: \"房主\", secret: \"secret1\", isHost: true, joinedAt: new Date().toISOString() },\r\n      { id: `room_${roomCode}_p2`, name: \"玩家2\", secret: \"secret2\", isHost: false, joinedAt: new Date().toISOString() },\r\n      { id: `room_${roomCode}_p3`, name: \"玩家3\", secret: \"secret3\", isHost: false, joinedAt: new Date().toISOString() }\r\n    ],\r\n    createdAt: new Date().toISOString(),\r\n    updatedAt: new Date().toISOString()\r\n  };\r\n  await roomRepository.create(room);\r\n\r\n  const service = new GameService(repository, new AIOrchestrator(new FixedAIProvider()), roomRepository);\r\n  const initialGame = await service.createGame(\"who_is_ai\", roomCode, hostPlayerId);\r\n\r\n  assert.equal(initialGame.mode, \"who_is_ai\");\r\n  assert.ok(initialGame.players.length >= 3 && initialGame.players.length <= 5);\r\n  assert.ok(initialGame.players.every((player) => player.type === \"human\"));\r\n  assert.equal(initialGame.yourWord, \"找出隐藏的 AI\");\r\n  assert.equal(initialGame.status, \"preparing\");\r\n\r\n  let current = await service.startGame(initialGame.gameId, hostPlayerId);\r\n  assert.equal(current.status, \"speaking\");\r\n  const hiddenAI = current.players.find((player) => player.id === `room_${roomCode}_ai`);\r\n  assert.ok(hiddenAI, \"应该保留服务端隐藏 AI 席位\");\r\n  assert.equal(hiddenAI.type, \"human\", \"结算前隐藏 AI 对前端仍伪装成真人\");\r\n\r\n  while (current.status === \"speaking\") {\r\n    const currentPlayer = current.players.find((player) => player.id === current.currentTurnPlayerId);\r\n    assert.ok(currentPlayer, \"应该存在当前发言玩家\");\r\n    current = await service.submitSpeech(\r\n      current.gameId,\r\n      current.currentTurnPlayerId ?? \"\",\r\n      `${currentPlayer.name} 先说一句普通看法`,\r\n      current.currentTurnPlayerId\r\n    );\r\n  }\r\n\r\n  assert.equal(current.status, \"questioning\");\r\n  assert.ok(current.topic, \"谁是 AI 模式应该有本局话题\");\r\n\r\n  while (current.status === \"questioning\") {\r\n    const currentPlayer = current.players.find((player) => player.id === current.currentTurnPlayerId);\r\n    assert.ok(currentPlayer, \"应该存在当前追问玩家\");\r\n    current = await service.submitSpeech(\r\n      current.gameId,\r\n      current.currentTurnPlayerId ?? \"\",\r\n      `${currentPlayer.name} 补充一句追问看法`,\r\n      current.currentTurnPlayerId\r\n    );\r\n  }\r\n\r\n  assert.equal(current.status, \"voting\");\r\n  const privateGame = await repository.get(current.gameId);\r\n  assert.ok(privateGame?.aiPlayerId, \"私有状态应该记录隐藏 AI\");\r\n  assert.ok(privateGame.players.find((player) => player.id === privateGame.aiPlayerId)?.type === \"ai\");\r\n  assert.ok(current.players.every((player) => player.type === \"human\"), \"结算前公共状态不应暴露 AI\");\r\n\r\n  const aiPlayerId = privateGame.aiPlayerId;\r\n  while (current.status === \"voting\") {\r\n    const voterId = current.currentVotePlayerId;\r\n    assert.ok(voterId, \"应该存在当前投票玩家\");\r\n    current = await service.submitVote(current.gameId, voterId, aiPlayerId, voterId);\r\n  }\r\n\r\n  assert.equal(current.status, \"ended\");\r\n  assert.equal(current.winner, \"humans\");\r\n  assert.equal(current.players.find((player) => player.id === aiPlayerId)?.type, \"ai\");\r\n}\r\n\r\nfunction createFixedRandom(values: number[]): () => number {\r\n  let index = 0;\r\n  return () => values[index++] ?? 0;\r\n}\r\n\r\nclass MemoryRoomRepository implements RoomRepository {\r\n  private readonly rooms = new Map<string, Room>();\r\n\r\n  async create(room: Room): Promise<Room> {\r\n    this.rooms.set(room.roomCode, room);\r\n    return room;\r\n  }\r\n\r\n  async get(roomCode: string): Promise<Room | null> {\r\n    return this.rooms.get(roomCode) ?? null;\r\n  }\r\n\r\n  async save(room: Room): Promise<Room> {\r\n    this.rooms.set(room.roomCode, room);\r\n    return room;\r\n  }\r\n\r\n  async remove(roomCode: string): Promise<void> {\r\n    this.rooms.delete(roomCode);\r\n  }\r\n}\r\n\r\nclass MemoryRepository implements GameRepository {\r\n  private readonly games = new Map<string, GameSession>();\r\n\r\n  async create(game: GameSession): Promise<GameSession> {\r\n    this.games.set(game.id, game);\r\n    return game;\r\n  }\r\n\r\n  async get(gameId: string): Promise<GameSession | null> {\r\n    return this.games.get(gameId) ?? null;\r\n  }\r\n\r\n  async save(game: GameSession): Promise<GameSession> {\r\n    this.games.set(game.id, game);\r\n    return game;\r\n  }\r\n}\r\n\r\nclass FixedAIProvider implements AIProvider {\r\n  async generateSpeech(_input: AISpeechInput): Promise<string> {\r\n    return \"我先说保守点，这个挺日常的。\";\r\n  }\r\n\r\n  async generateDiscussion(_input: AIDiscussionInput): Promise<string> {\r\n    return \"我先看大家后面怎么投。\";\r\n  }\r\n\r\n  async generateVote(input: AIVoteInput): Promise<string> {\r\n    return input.candidates[0]?.id ?? \"\";\r\n  }\r\n\r\n  async generateHumanLikeSpeech(_input: AIHumanLikeSpeechInput): Promise<string> {\r\n    return \"我刚才有点走神，先听大家说。\";\r\n  }\r\n}\r\n\r\nawait testWhoIsAIFlow();\r\n\r\nconsole.log(\"AI provider tests passed\");\r\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/server/ai/ai-provider.test.ts b/server/ai/ai-provider.test.ts
+--- a/server/ai/ai-provider.test.ts	(revision b73d729d159fa629e53ae8214ca12da6c4d37f8d)
++++ b/server/ai/ai-provider.test.ts	(date 1782904899022)
+@@ -82,6 +82,9 @@
+   AI_PROVIDER: "openai",
+   OPENAI_API_KEY: "test-key",
+   OPENAI_MODEL: "base-model",
++  OPENAI_AI_1_MODEL: "model-for-ai-1",
++  OPENAI_AI_2_MODEL: "model-for-ai-2",
++  OPENAI_AI_3_MODEL: "model-for-ai-3",
+   OPENAI_VOTE_MODEL: "vote-model",
+   AI_TIMEOUT_MS: "3000"
+ });
+@@ -89,6 +92,11 @@
+ assert.equal(config.speechModel, "base-model");
+ assert.equal(config.discussionModel, "base-model");
+ assert.equal(config.voteModel, "vote-model");
++assert.deepEqual(config.playerModels, {
++  ai_1: "model-for-ai-1",
++  ai_2: "model-for-ai-2",
++  ai_3: "model-for-ai-3"
++});
+ assert.equal(config.timeoutMs, 3000);
+ 
+ async function testWhoIsAIFlow() {
+@@ -170,6 +178,28 @@
+   assert.equal(current.players.find((player) => player.id === aiPlayerId)?.type, "ai");
+ }
+ 
++async function testUndercoverAIFallbacksDoNotRepeat() {
++  const repository = new MemoryRepository();
++  const service = new GameService(repository, new AIOrchestrator(new FixedAIProvider()), new MemoryRoomRepository());
++  let current = await service.createGame("undercover");
++
++  current = await service.submitSpeech(current.gameId, current.playerId, "我先描述得宽一点，它生活里挺常见。");
++  const firstRoundAISpeeches = current.messages
++    .filter((message) => message.type === "speech" && message.playerId !== current.playerId)
++    .map((message) => message.content);
++
++  assert.equal(firstRoundAISpeeches.length, 3);
++  assert.equal(new Set(firstRoundAISpeeches).size, firstRoundAISpeeches.length, "AI 发言兜底不能重复");
++
++  current = await service.submitDiscussion(current.gameId, current.playerId, "我觉得有人说得太空了。");
++  const firstRoundAIDiscussions = current.messages
++    .filter((message) => message.type === "discussion" && message.playerId !== current.playerId)
++    .map((message) => message.content);
++
++  assert.equal(firstRoundAIDiscussions.length, 3);
++  assert.equal(new Set(firstRoundAIDiscussions).size, firstRoundAIDiscussions.length, "AI 讨论兜底不能重复");
++}
++
+ function createFixedRandom(values: number[]): () => number {
+   let index = 0;
+   return () => values[index++] ?? 0;
+@@ -234,5 +264,6 @@
+ }
+ 
+ await testWhoIsAIFlow();
++await testUndercoverAIFallbacksDoNotRepeat();
+ 
+ console.log("AI provider tests passed");

@@ -7,7 +7,7 @@ import { loadAIConfig } from "./ai/ai-config";
 import { AIOrchestrator } from "./ai/ai-orchestrator.service";
 import { MockAIProvider } from "./ai/mock-ai-provider";
 import { OpenAICompatibleProvider } from "./ai/openai-ai-provider";
-import { loadLocalEnv } from "./config/load-env";
+import { appConfig } from "./config/app-config";
 import { GameController, handleError } from "./controllers/game.controller";
 import { RoomController } from "./controllers/room.controller";
 import { createAuthMiddleware } from "./middleware/auth.middleware";
@@ -17,11 +17,8 @@ import { createGameRouter } from "./routes/game.routes";
 import { createRoomRouter } from "./routes/room.routes";
 import { GameService } from "./services/game.service";
 
-loadLocalEnv(".env");
-loadLocalEnv(".env.local");
-
 const app = express();
-const port = Number(process.env.PORT ?? 8787);
+const port = appConfig.port;
 const aiConfig = loadAIConfig();
 
 const repository = new MemoryGameRepository();

@@ -82,6 +82,9 @@ const config = loadAIConfig({
   AI_PROVIDER: "openai",
   OPENAI_API_KEY: "test-key",
   OPENAI_MODEL: "base-model",
+  OPENAI_AI_1_MODEL: "model-for-ai-1",
+  OPENAI_AI_2_MODEL: "model-for-ai-2",
+  OPENAI_AI_3_MODEL: "model-for-ai-3",
   OPENAI_VOTE_MODEL: "vote-model",
   AI_TIMEOUT_MS: "3000"
 });
@@ -89,6 +92,11 @@ assert.equal(config.provider, "openai");
 assert.equal(config.speechModel, "base-model");
 assert.equal(config.discussionModel, "base-model");
 assert.equal(config.voteModel, "vote-model");
+assert.deepEqual(config.playerModels, {
+  ai_1: "model-for-ai-1",
+  ai_2: "model-for-ai-2",
+  ai_3: "model-for-ai-3"
+});
 assert.equal(config.timeoutMs, 3000);
 
 async function testWhoIsAIFlow() {
