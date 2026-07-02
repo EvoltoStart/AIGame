@@ -29,6 +29,9 @@ import { serializePublicGame, serializeResult } from "../serializers/public-game
 
 const defaultAIReplyDelayMinMs = 900;
 const defaultAIReplyDelayMaxMs = 2600;
+const defaultAITypingCharsPerSecondMin = 5;
+const defaultAITypingCharsPerSecondMax = 11;
+const defaultAITypingDelayMaxMs = 8000;
 
 export class GameService {
   constructor(
@@ -530,10 +533,14 @@ export function shufflePlayers<T>(players: T[], random: () => number = Math.rand
   return result;
 }
 
-async function withAIReplyDelay<T>(result: Promise<T>, context: AILogContext): Promise<T> {
-  const delayMs = randomAIReplyDelayMs();
-  logAIEvent("reply_wait", { ...context, delayMs });
-  const [value] = await Promise.all([measureAIResult(result, context), wait(delayMs)]);
+async function withAIReplyDelay(result: Promise<string>, context: AILogContext): Promise<string> {
+  const value = await measureAIResult(result, context);
+  const thinkDelayMs = randomAIReplyDelayMs();
+  const contentLength = countTypingChars(value);
+  const typingDelayMs = randomAITypingDelayMs(contentLength);
+  const delayMs = thinkDelayMs + typingDelayMs;
+  logAIEvent("reply_wait", { ...context, delayMs, thinkDelayMs, typingDelayMs, contentLength });
+  await wait(delayMs);
   return value;
 }
 
@@ -560,6 +567,23 @@ function randomAIVoteDelayMs(): number {
   const upper = Math.max(lower, Math.max(min, max));
 
   return Math.round(lower + Math.random() * (upper - lower));
+}
+
+function randomAITypingDelayMs(contentLength: number): number {
+  const minSpeed = readDelayConfig(appConfig.delay.typingCharsPerSecondMin, defaultAITypingCharsPerSecondMin);
+  const maxSpeed = readDelayConfig(appConfig.delay.typingCharsPerSecondMax, defaultAITypingCharsPerSecondMax);
+  const maxDelay = readDelayConfig(appConfig.delay.typingDelayMaxMs, defaultAITypingDelayMaxMs);
+  const lower = Math.max(1, Math.min(minSpeed, maxSpeed));
+  const upper = Math.max(lower, Math.max(minSpeed, maxSpeed));
+  const speed = lower + Math.random() * (upper - lower);
+  const naturalPauseMs = Math.round(120 + Math.random() * 480);
+  const typingMs = Math.round((Math.max(0, contentLength) / speed) * 1000 + naturalPauseMs);
+
+  return Math.min(Math.max(0, maxDelay), typingMs);
+}
+
+function countTypingChars(content: string): number {
+  return Array.from(content.replace(/\s+/g, "")).length;
 }
 
 function readDelayConfig(value: number, fallback: number): number {
@@ -623,6 +647,9 @@ interface AILogContext {
   player: Player;
   action: string;
   delayMs?: number;
+  thinkDelayMs?: number;
+  typingDelayMs?: number;
+  contentLength?: number;
   durationMs?: number;
   attempt?: number;
   targetId?: string;
@@ -657,6 +684,9 @@ function logAIEvent(event: string, context: AILogContext): void {
     `name=${context.player.name}`,
     `role=${context.player.role}`,
     context.delayMs === undefined ? "" : `delayMs=${context.delayMs}`,
+    context.thinkDelayMs === undefined ? "" : `thinkDelayMs=${context.thinkDelayMs}`,
+    context.typingDelayMs === undefined ? "" : `typingDelayMs=${context.typingDelayMs}`,
+    context.contentLength === undefined ? "" : `contentLength=${context.contentLength}`,
     context.durationMs === undefined ? "" : `durationMs=${context.durationMs}`,
     context.attempt === undefined ? "" : `attempt=${context.attempt}`,
     context.targetId === undefined ? "" : `target=${context.targetId}`

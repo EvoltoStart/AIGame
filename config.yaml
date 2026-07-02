@@ -27,3 +27,6 @@ delay:
   replyMaxMs: 2600
   voteMinMs: 700
   voteMaxMs: 1800
+  typingCharsPerSecondMin: 5
+  typingCharsPerSecondMax: 11
+  typingDelayMaxMs: 8000

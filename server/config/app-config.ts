@@ -7,6 +7,9 @@ export interface DelayConfig {
   replyMaxMs: number;
   voteMinMs: number;
   voteMaxMs: number;
+  typingCharsPerSecondMin: number;
+  typingCharsPerSecondMax: number;
+  typingDelayMaxMs: number;
 }
 
 export interface AppConfig {
@@ -53,7 +56,10 @@ function normalizeAppConfig(raw: Record<string, unknown>): AppConfig {
       replyMinMs: readNumber(delay.replyMinMs, "delay.replyMinMs"),
       replyMaxMs: readNumber(delay.replyMaxMs, "delay.replyMaxMs"),
       voteMinMs: readNumber(delay.voteMinMs, "delay.voteMinMs"),
-      voteMaxMs: readNumber(delay.voteMaxMs, "delay.voteMaxMs")
+      voteMaxMs: readNumber(delay.voteMaxMs, "delay.voteMaxMs"),
+      typingCharsPerSecondMin: readNumber(delay.typingCharsPerSecondMin, "delay.typingCharsPerSecondMin"),
+      typingCharsPerSecondMax: readNumber(delay.typingCharsPerSecondMax, "delay.typingCharsPerSecondMax"),
+      typingDelayMaxMs: readNumber(delay.typingDelayMaxMs, "delay.typingDelayMaxMs")
     }
   };
 }
