@@ -241,19 +241,24 @@ export function App() {
   async function handleRestart() {
     const session = loadSession();
     // Who-is-AI: restart within the same room
-    if (game?.mode === "who_is_ai" && game.status === "ended") {
-      if (session?.isHost) {
-        await run(async () => {
-          const newGame = await gameApi.restartGame(game.gameId, auth?.playerId, auth?.secret);
-          setResult(null);
-          setInput("");
-          setSelectedTarget("");
-          setActiveTableMessage(null);
-          setVisibleMessages(newGame.messages);
-          setGame(newGame);
-        });
+    if (game?.mode === "who_is_ai") {
+      if (game.status !== "ended") {
+        setError("游戏尚未结束，无法重开。");
+        return;
       }
-      // Non-host: auto-detected by room polling, no action needed
+      if (!session?.isHost) {
+        setError("只有房主可以重开游戏。");
+        return;
+      }
+      await run(async () => {
+        const newGame = await gameApi.restartGame(game.gameId, auth?.playerId, auth?.secret);
+        setResult(null);
+        setInput("");
+        setSelectedTarget("");
+        setActiveTableMessage(null);
+        setVisibleMessages(newGame.messages);
+        setGame(newGame);
+      });
       return;
     }
 
