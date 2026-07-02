@@ -1066,7 +1066,12 @@ button.player-seat:hover .avatar-frame {
 .input-footer {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
+}
+
+.keyboard-hint {
+  color: rgba(255, 255, 255, 0.18);
+  font-size: 10px;
 }
 
 .char-count {

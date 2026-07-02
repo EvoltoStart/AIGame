@@ -168,10 +168,10 @@ export function App() {
     return () => clearInterval(interval);
   }, [game?.gameId, game?.status, auth]);
 
-  // Poll for game updates in who_is_ai mode (including preparing)
+  // Poll for game updates, including background AI replies.
   useEffect(() => {
-    if (!game || game.mode !== "who_is_ai" || game.status === "ended") return;
-    const isPreparing = game.status === "preparing";
+    if (!game || game.status === "ended") return;
+    const isPreparing = game.mode === "who_is_ai" && game.status === "preparing";
 
     const playerId = auth?.playerId;
     const secret = auth?.secret;
@@ -198,7 +198,7 @@ export function App() {
       } catch (err) {
         console.warn("[poll] getGame failed", err instanceof Error ? err.message : err);
       }
-    }, isPreparing ? 1000 : 2000);
+    }, isPreparing ? 1000 : game.mode === "undercover" ? 700 : 2000);
 
     return () => { active = false; clearInterval(interval); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -343,11 +343,10 @@ export function App() {
       const isMyMessage = message.playerId === nextGame.playerId;
       const isSpeech = message.type === "speech" || message.type === "discussion";
 
-      // Simulate typing delay for other players' messages (AI and other humans)
+      // Simulate typing delay for other players' messages
       if (isSpeech && !isMyMessage) {
-        const charDelay = Math.min(message.content.length * 60, 3000);
-        const typingDelay = 800 + charDelay;
-        // Show "typing" indicator
+        // Shorter delay — still feels responsive but not instant
+        const typingDelay = Math.min(180 + message.content.length * 12, 700);
         setActiveTableMessage({
           ...message,
           content: "正在输入..."
@@ -364,14 +363,14 @@ export function App() {
 
       // Let reader absorb the message
       if (isSpeech) {
-        await wait(isMyMessage ? 800 : 2200);
+        await wait(isMyMessage ? 350 : 900);
       } else if (message.type === "system") {
         await wait(600);
       }
     }
 
     // Clear bubble after all messages revealed
-    await wait(600);
+    await wait(250);
     setActiveTableMessage(null);
     setRevealing(false);
 
@@ -862,16 +861,22 @@ function TextInput({
         id="player-message"
         value={value}
         onChange={(event) => setValue(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.shiftKey && !loading && !disabled && value.trim()) {
+            event.preventDefault();
+            onSubmit(event as unknown as FormEvent);
+          }
+        }}
         placeholder={
           isWaitingForOthers
             ? "其他玩家正在发言，请耐心等待..."
             : isWhoIsAI
               ? isQuestioning
-                ? "根据前面发言补充、质疑或澄清一句"
-                : "围绕本局话题自然回答一句"
+                ? "补充、质疑或澄清一句（Enter 发送 · Shift+Enter 换行）"
+                : "围绕话题自然回答一句（Enter 发送 · Shift+Enter 换行）"
               : game.status === "speaking"
-                ? "输入一句不露词的描述"
-                : "输入你的质疑或辩解"
+                ? "输入一句不露词的描述（Enter 发送 · Shift+Enter 换行）"
+                : "输入你的质疑或辩解（Enter 发送 · Shift+Enter 换行）"
         }
         maxLength={90}
         disabled={loading || disabled}

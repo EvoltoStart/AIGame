@@ -29,6 +29,7 @@ import { serializePublicGame, serializeResult } from "../serializers/public-game
 
 const defaultAIReplyDelayMinMs = 900;
 const defaultAIReplyDelayMaxMs = 2600;
+const backgroundAIJobs = new Set<string>();
 const defaultAITypingCharsPerSecondMin = 5;
 const defaultAITypingCharsPerSecondMax = 11;
 const defaultAITypingDelayMaxMs = 8000;
@@ -206,32 +207,8 @@ export class GameService {
       return serializePublicGame(game, requestingPlayerId);
     }
 
-    const pendingSpeakers = getPendingAIPlayers(game, "speech");
-    if (pendingSpeakers.length > 0) {
-      const speechResults = await Promise.all(
-        pendingSpeakers.map(async (aiPlayer) => ({
-          aiPlayer,
-          speech: await withAIReplyDelay(
-            this.ai.generateSpeech(game, aiPlayer),
-            { game, player: aiPlayer, action: "speech" }
-          )
-        }))
-      );
-      const usedTexts = game.speeches.map((speech) => speech.content);
-      for (const { aiPlayer, speech } of speechResults) {
-        const distinctSpeech = await ensureDistinctAIReply(
-          speech,
-          usedTexts,
-          () => withAIReplyDelay(this.ai.generateSpeech(game, aiPlayer), { game, player: aiPlayer, action: "speech_retry" }),
-          { game, player: aiPlayer, action: "speech" }
-        );
-        usedTexts.push(distinctSpeech);
-        addSpeech(game, aiPlayer.id, distinctSpeech);
-      }
-    }
-
-    moveToDiscussionIfRoundSpeechesComplete(game);
     await this.repository.save(game);
+    this.scheduleUndercoverAIReplies(game.id, "speech", content);
     return serializePublicGame(game, requestingPlayerId);
   }
 
@@ -252,32 +229,8 @@ export class GameService {
 
     addDiscussion(game, playerId, content);
 
-    const pendingDiscussers = getPendingAIPlayers(game, "discussion");
-    if (pendingDiscussers.length > 0) {
-      const discResults = await Promise.all(
-        pendingDiscussers.map(async (aiPlayer) => ({
-          aiPlayer,
-          discussion: await withAIReplyDelay(
-            this.ai.generateDiscussion(game, aiPlayer, content),
-            { game, player: aiPlayer, action: "discussion" }
-          )
-        }))
-      );
-      const usedTexts = [...game.speeches, ...game.discussions].map((item) => item.content);
-      for (const { aiPlayer, discussion } of discResults) {
-        const distinctDiscussion = await ensureDistinctAIReply(
-          discussion,
-          usedTexts,
-          () => withAIReplyDelay(this.ai.generateDiscussion(game, aiPlayer, content), { game, player: aiPlayer, action: "discussion_retry" }),
-          { game, player: aiPlayer, action: "discussion" }
-        );
-        usedTexts.push(distinctDiscussion);
-        addDiscussion(game, aiPlayer.id, distinctDiscussion);
-      }
-    }
-
-    moveToVotingIfRoundDiscussionsComplete(game);
     await this.repository.save(game);
+    this.scheduleUndercoverAIReplies(game.id, "discussion", content);
     return serializePublicGame(game, requestingPlayerId);
   }
 
@@ -431,6 +384,70 @@ export class GameService {
         addSpeech(game, aiPlayer.id, distinctSpeech);
         advanceWhoIsAITurn(game);
       }
+    }
+  }
+
+  private scheduleUndercoverAIReplies(gameId: string, action: "speech" | "discussion", userMessage: string): void {
+    const jobKey = `${gameId}:${action}`;
+    if (backgroundAIJobs.has(jobKey)) return;
+
+    backgroundAIJobs.add(jobKey);
+    void this.runUndercoverAIReplies(gameId, action, userMessage)
+      .catch((error) => {
+        console.error(`[AI][background_failed] game=${gameId} action=${action}`, error);
+      })
+      .finally(() => {
+        backgroundAIJobs.delete(jobKey);
+      });
+  }
+
+  private async runUndercoverAIReplies(gameId: string, action: "speech" | "discussion", userMessage: string): Promise<void> {
+    while (true) {
+      const game = await this.requireGame(gameId);
+      if (game.mode !== "undercover") return;
+
+      if (action === "speech") {
+        if (game.status !== "speaking") return;
+        const aiPlayer = getPendingAIPlayers(game, "speech")[0];
+        if (!aiPlayer) {
+          moveToDiscussionIfRoundSpeechesComplete(game);
+          await this.repository.save(game);
+          return;
+        }
+
+        const usedTexts = game.speeches.map((speech) => speech.content);
+        const speech = await withAIReplyDelay(this.ai.generateSpeech(game, aiPlayer), { game, player: aiPlayer, action: "speech" });
+        const distinctSpeech = await ensureDistinctAIReply(
+          speech,
+          usedTexts,
+          () => withAIReplyDelay(this.ai.generateSpeech(game, aiPlayer), { game, player: aiPlayer, action: "speech_retry" }),
+          { game, player: aiPlayer, action: "speech" }
+        );
+        addSpeech(game, aiPlayer.id, distinctSpeech);
+        moveToDiscussionIfRoundSpeechesComplete(game);
+        await this.repository.save(game);
+        continue;
+      }
+
+      if (game.status !== "discussion") return;
+      const aiPlayer = getPendingAIPlayers(game, "discussion")[0];
+      if (!aiPlayer) {
+        moveToVotingIfRoundDiscussionsComplete(game);
+        await this.repository.save(game);
+        return;
+      }
+
+      const usedTexts = [...game.speeches, ...game.discussions].map((item) => item.content);
+      const discussion = await withAIReplyDelay(this.ai.generateDiscussion(game, aiPlayer, userMessage), { game, player: aiPlayer, action: "discussion" });
+      const distinctDiscussion = await ensureDistinctAIReply(
+        discussion,
+        usedTexts,
+        () => withAIReplyDelay(this.ai.generateDiscussion(game, aiPlayer, userMessage), { game, player: aiPlayer, action: "discussion_retry" }),
+        { game, player: aiPlayer, action: "discussion" }
+      );
+      addDiscussion(game, aiPlayer.id, distinctDiscussion);
+      moveToVotingIfRoundDiscussionsComplete(game);
+      await this.repository.save(game);
     }
   }
 

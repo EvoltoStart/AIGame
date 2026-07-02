@@ -178,6 +178,24 @@ async function testWhoIsAIFlow() {
   assert.equal(current.players.find((player) => player.id === aiPlayerId)?.type, "ai");
 }
 
+async function testUndercoverSpeechReturnsBeforeAIReplies() {
+  const repository = new MemoryRepository();
+  const service = new GameService(repository, new AIOrchestrator(new SlowAIProvider()), new MemoryRoomRepository());
+  const current = await service.createGame("undercover");
+
+  const startedAt = Date.now();
+  const afterHumanSpeech = await service.submitSpeech(current.gameId, current.playerId, "先说一个比较日常的描述");
+  const durationMs = Date.now() - startedAt;
+
+  assert.ok(durationMs < 200, `真人发言接口不应等待 AI 全部回复，实际耗时 ${durationMs}ms`);
+  assert.equal(afterHumanSpeech.messages.filter((message) => message.type === "speech").length, 1);
+
+  await waitFor(async () => {
+    const updated = await service.getGame(current.gameId, current.playerId);
+    return updated.messages.filter((message) => message.type === "speech").length > 1;
+  });
+}
+
 function createFixedRandom(values: number[]): () => number {
   let index = 0;
   return () => values[index++] ?? 0;
@@ -241,6 +259,23 @@ class FixedAIProvider implements AIProvider {
   }
 }
 
+class SlowAIProvider extends FixedAIProvider {
+  async generateSpeech(input: AISpeechInput): Promise<string> {
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    return super.generateSpeech(input);
+  }
+}
+
+async function waitFor(predicate: () => Promise<boolean>, timeoutMs = 3000): Promise<void> {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    if (await predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.fail("等待条件超时");
+}
+
 await testWhoIsAIFlow();
+await testUndercoverSpeechReturnsBeforeAIReplies();
 
 console.log("AI provider tests passed");
