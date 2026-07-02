@@ -23,10 +23,10 @@ ai:
     ai_3: Doubao Seed 2.0 Pro
 
 delay:
-  replyMinMs: 900
-  replyMaxMs: 2600
-  voteMinMs: 700
-  voteMaxMs: 1800
-  typingCharsPerSecondMin: 5
-  typingCharsPerSecondMax: 11
-  typingDelayMaxMs: 8000
+  replyMinMs: 0
+  replyMaxMs: 200
+  voteMinMs: 0
+  voteMaxMs: 200
+  typingCharsPerSecondMin: 999
+  typingCharsPerSecondMax: 999
+  typingDelayMaxMs: 0
