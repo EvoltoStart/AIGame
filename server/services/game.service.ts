@@ -383,9 +383,8 @@ export class GameService {
         logAIEvent("vote_added", { game, player: aiPlayer, action: "hidden_vote", targetId: validTarget.id });
         addVote(game, aiPlayer.id, validTarget.id);
       } else {
-        const fallback = getAlivePlayers(game).find(p => p.id !== aiPlayer.id);
+        const fallback = candidatePool.find(p => p.id !== aiPlayer.id);
         if (fallback) {
-          logAIEvent("vote_fallback", { game, player: aiPlayer, action: "hidden_vote", targetId: fallback.id });
           addVote(game, aiPlayer.id, fallback.id);
         }
       }
