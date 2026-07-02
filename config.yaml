@@ -11,7 +11,7 @@ port: 8787
 
 ai:
   provider: openai
-  apiKey: v1HdHS91V9z1PiG0eWIxhg1BSTebU9Nmk5E3nPDshNO5dYXQ
+  apiKey: sk-user-c6f233e3d4c9-AJMzKVtVvBPONeCiAsuwUH56v85dCzXoaMkqIajh1xeg1iOn
   baseUrl: http://172.22.5.107:30041/silver
   speechModel: Doubao Seed Character
   discussionModel: Doubao Seed Character
@@ -19,14 +19,19 @@ ai:
   timeoutMs: 30000
   playerModels:
     ai_1: DeepSeek V4 Pro
-    ai_2: Kimi K2.6
-    ai_3: Doubao Seed Character
+    ai_2: Doubao Seed Character
+    ai_3: Doubao Seed 2.0 Pro
+
+voice:
+  stt:
+    provider: browser
+    language: zh-CN
 
 delay:
-  replyMinMs: 900
-  replyMaxMs: 2600
-  voteMinMs: 700
-  voteMaxMs: 1800
-  typingCharsPerSecondMin: 5
-  typingCharsPerSecondMax: 11
-  typingDelayMaxMs: 8000
+  replyMinMs: 0
+  replyMaxMs: 200
+  voteMinMs: 0
+  voteMaxMs: 200
+  typingCharsPerSecondMin: 999
+  typingCharsPerSecondMax: 999
+  typingDelayMaxMs: 0

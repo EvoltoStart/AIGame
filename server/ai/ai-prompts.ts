@@ -74,7 +74,7 @@ const undercoverGoodExamples = [
   "好回复: 嗯，这个方向有点怪。",
   "</example>",
   "<example situation=\"后期点名\">",
-  "好回复: 我更怀疑小林，他前后说的场景不太对得上。",
+  "好回复: 我更怀疑刚才那个人，他前后说的场景不太对得上。",
   "</example>",
   "<example situation=\"轻微阴阳\">",
   "好回复: 你这也太会带了吧，先把东西说清楚行不",
@@ -123,6 +123,7 @@ export function buildSpeechMessages(input: AISpeechInput): OpenAIChatMessage[] {
         expressionFingerprint,
         "</expression_fingerprint>",
         "<scene>",
+        formatVisiblePlayers(input),
         describeIntensityContext(input.intensity),
         describeClueAngle(input),
         reactHint,
@@ -137,6 +138,7 @@ export function buildSpeechMessages(input: AISpeechInput): OpenAIChatMessage[] {
         "- 只输出一句玩家台词，不要解释生成思路。",
         "- 可以短句、犹豫、试探、反问，不要每次都完整分析。",
         "- 你的句式要符合自己的表达指纹，不能和其他AI玩家像一个模板。",
+        "- 如果要点名，只能使用当前场上玩家列表里的名字，禁止使用示例名或编造不存在的名字。",
         "- 这句必须描述你手里那个东西本身，至少包含一个维度: 使用场景、用途、外观/触感/气味、出现频率、相关习惯、购买/使用人群。",
         "- 可以顺带怀疑别人，但不能只聊谁可疑而不描述物品。",
         "- 可以懒得打字，但必须给出一个物品线索，不能只回空话。",
@@ -183,11 +185,13 @@ export function buildDiscussionMessages(input: AIDiscussionInput): OpenAIChatMes
         expressionFingerprint,
         "</expression_fingerprint>",
         "<scene>",
+        formatVisiblePlayers(input),
         "真人玩家刚说: " + input.userMessage + "。你要接话回应。",
         "</scene>",
         "<rules>",
         "- 可以追问、质疑、同意但补充新角度、解释自己、或者轻轻反咬。",
         "- 你的句式要符合自己的表达指纹，不能和其他AI玩家像一个模板。",
+        "- 如果要点名，只能使用当前场上玩家列表里的名字，禁止使用示例名或编造不存在的名字。",
         "- 可以懒得打字，但至少要给出一个态度、反问或怀疑点。",
         "- 如果你是卧底，讨论时不要说自己和别人描述不一样；只抓对方发言行为，比如太满、太空、改口、突然带节奏。",
         "- 被别人咬住时，解释自己的上一句为什么保守或为什么用了那个角度，不要反驳物品事实。",
@@ -275,7 +279,7 @@ const humanLikeRoleplayExamples = [
   "</example>",
   "<example situation=\"反咬别人\">",
   "需要把压力转出去",
-  "好回复: 我先不说别人，阿北刚才那个反应就很像在找理由甩锅。",
+  "好回复: 我先不说别人，刚才那个人的反应就很像在找理由甩锅。",
   "</example>",
   "<example situation=\"追问细节\">",
   "别人说得含糊",
@@ -315,7 +319,7 @@ const humanLikeBadExamples = [
   "差回复: 根据以上发言，我认为三号玩家存在逻辑漏洞。",
   "差回复: 作为普通玩家，我将从语言模式判断谁是AI。",
   "差回复: 我的回答是基于上下文生成的。",
-  "差回复: 综上所述，我建议大家投给阿北。"
+  "差回复: 综上所述，我建议大家投给某个玩家。"
 ].join("\n");
 
 export function buildHumanLikeSpeechMessages(input: AIHumanLikeSpeechInput): OpenAIChatMessage[] {
@@ -348,6 +352,7 @@ export function buildHumanLikeSpeechMessages(input: AIHumanLikeSpeechInput): Ope
         "你的目标不是解释规则，而是像真人玩家一样活在这局游戏里，保护自己，观察别人，必要时反咬。",
         "</role>",
         "<scene>",
+        formatVisiblePlayers(input),
         topicLine,
         phaseHint,
         reactTo,
@@ -374,7 +379,7 @@ export function buildHumanLikeSpeechMessages(input: AIHumanLikeSpeechInput): Ope
         "- 整局保持你的初始人格，不要突然换成另一种说话风格。",
         "- 保持自己的表达指纹，别和其他AI玩家用同一种开头、同一种长度、同一种口头禅。",
         "- 你看到的是自己回复前已经发生的公开内容；同一批并行生成的其他AI未来发言你看不到，也不要假装知道。",
-        "- 可以点名回应某人: \"我同意小林说的\"\"阿北那话有点奇怪吧\"。",
+        "- 可以点名回应某人，但只能使用当前场上玩家列表里的名字，禁止使用示例名或编造不存在的名字。",
         "- 像真人玩家一样说话: 可以短暂防守、反问、附和后补充、把怀疑抛给别人。",
         "- 如果有人点名怀疑你是AI，你要明显防守: 否认、解释自己上一句、表达一点委屈或烦躁，再反问对方为什么咬你。",
         "- 如果对方一直咬你，可以更有情绪一点: 说他太急、带节奏、甩锅、比你更像AI。",
@@ -452,6 +457,13 @@ function formatPublicHistory(input: {
   ].filter(Boolean);
 
   return sections.join("\n\n");
+}
+
+function formatVisiblePlayers(input: { alivePlayers: Array<{ id: string; name: string }> }): string {
+  const players = input.alivePlayers
+    .map((player) => `${player.name}(${player.id})`)
+    .join(", ");
+  return "当前场上玩家: " + players + "。称呼玩家时只能使用这些名字。";
 }
 
 function formatSpeechHistory(input: {
@@ -578,7 +590,7 @@ function pickExpressionFingerprint(playerId: string): string {
     ].join("\n"),
     [
       "表达指纹: 点名追问型。",
-      "常见开头: “小林你刚才”“阿北那句”“我想问下”。",
+      "常见开头: “你刚才”“那句”“我想问下”。",
       "句子长度: 中等偏短，重点抓一个人一句话。",
       "打字习惯: 偶尔不用问号，像随手发出去；问题要短但能推进局势。",
       "避免: 不要同时点很多人。"

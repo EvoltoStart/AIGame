@@ -10,12 +10,15 @@ import { OpenAICompatibleProvider } from "./ai/openai-ai-provider";
 import { appConfig } from "./config/app-config";
 import { GameController, handleError } from "./controllers/game.controller";
 import { RoomController } from "./controllers/room.controller";
+import { VoiceController } from "./controllers/voice.controller";
 import { createAuthMiddleware } from "./middleware/auth.middleware";
 import { MemoryGameRepository } from "./repositories/memory-game.repository";
 import { MemoryRoomRepository } from "./repositories/memory-room.repository";
 import { createGameRouter } from "./routes/game.routes";
 import { createRoomRouter } from "./routes/room.routes";
+import { createVoiceRouter } from "./routes/voice.routes";
 import { GameService } from "./services/game.service";
+import { OpenAICompatibleASRProvider } from "./voice/openai-asr-provider";
 
 const app = express();
 const port = appConfig.port;
@@ -28,10 +31,13 @@ const ai = new AIOrchestrator(provider);
 const gameService = new GameService(repository, ai, roomRepository);
 const gameController = new GameController(gameService);
 const roomController = new RoomController(roomRepository, gameService);
+const asrProvider = appConfig.voice.stt.provider === "openai" ? new OpenAICompatibleASRProvider(appConfig.voice.stt) : undefined;
+const voiceController = new VoiceController(appConfig.voice, asrProvider);
 
 app.use(cors());
 app.use(express.json());
 const authMiddleware = createAuthMiddleware(repository, roomRepository);
+app.use("/api", createVoiceRouter(voiceController, appConfig.voice));
 app.use("/api", createGameRouter(gameController, authMiddleware));
 app.use("/api", createRoomRouter(roomController));
 

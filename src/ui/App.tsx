@@ -17,6 +17,7 @@ import { gameApi } from "../api/game-api";
 import { loadSession, clearSession, saveSession, roomApi } from "../api/room-api";
 import type { ChatMessage, ClientPlayer, GameMode, GameResult, GameStatus, PublicGameState } from "../types/game";
 import { LobbyScreen } from "./LobbyScreen";
+import { VoiceInputButton } from "./VoiceInputButton";
 
 type Screen = "lobby" | "playing";
 
@@ -168,10 +169,10 @@ export function App() {
     return () => clearInterval(interval);
   }, [game?.gameId, game?.status, auth]);
 
-  // Poll for game updates in who_is_ai mode (including preparing)
+  // Poll for game updates, including background AI replies.
   useEffect(() => {
-    if (!game || game.mode !== "who_is_ai" || game.status === "ended") return;
-    const isPreparing = game.status === "preparing";
+    if (!game || game.status === "ended") return;
+    const isPreparing = game.mode === "who_is_ai" && game.status === "preparing";
 
     const playerId = auth?.playerId;
     const secret = auth?.secret;
@@ -195,14 +196,14 @@ export function App() {
           // Update game state silently during preparing (no animation needed)
           setGame(fresh);
         }
-      } catch {
-        // silent poll failure
+      } catch (err) {
+        console.warn("[poll] getGame failed", err instanceof Error ? err.message : err);
       }
-    }, isPreparing ? 1000 : 2000);
+    }, isPreparing ? 1000 : game.mode === "undercover" ? 700 : 2000);
 
     return () => { active = false; clearInterval(interval); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [game?.gameId, game?.mode, game?.status, game?.currentTurnPlayerId, game?.currentVotePlayerId, loading, revealing]);
+  }, [game?.gameId, game?.mode, game?.status, game?.currentTurnPlayerId, game?.currentVotePlayerId, loading, revealing, auth]);
 
   async function startSinglePlayerGame() {
     await run(async () => {
@@ -241,19 +242,24 @@ export function App() {
   async function handleRestart() {
     const session = loadSession();
     // Who-is-AI: restart within the same room
-    if (game?.mode === "who_is_ai" && game.status === "ended") {
-      if (session?.isHost) {
-        await run(async () => {
-          const newGame = await gameApi.restartGame(game.gameId, auth?.playerId, auth?.secret);
-          setResult(null);
-          setInput("");
-          setSelectedTarget("");
-          setActiveTableMessage(null);
-          setVisibleMessages(newGame.messages);
-          setGame(newGame);
-        });
+    if (game?.mode === "who_is_ai") {
+      if (game.status !== "ended") {
+        setError("游戏尚未结束，无法重开。");
+        return;
       }
-      // Non-host: auto-detected by room polling, no action needed
+      if (!session?.isHost) {
+        setError("只有房主可以重开游戏。");
+        return;
+      }
+      await run(async () => {
+        const newGame = await gameApi.restartGame(game.gameId, auth?.playerId, auth?.secret);
+        setResult(null);
+        setInput("");
+        setSelectedTarget("");
+        setActiveTableMessage(null);
+        setVisibleMessages(newGame.messages);
+        setGame(newGame);
+      });
       return;
     }
 
@@ -327,46 +333,40 @@ export function App() {
 
   async function revealGameUpdate(nextGame: PublicGameState) {
     const visibleIds = new Set(visibleMessages.map((message) => message.id));
-    const alreadyVisible = nextGame.messages.filter((message) => visibleIds.has(message.id));
-    const queuedMessages = nextGame.messages.filter((message) => !visibleIds.has(message.id));
+    const newMessages = nextGame.messages.filter((message) => !visibleIds.has(message.id));
 
-    setRevealing(queuedMessages.length > 0);
-    setVisibleMessages(alreadyVisible);
+    setRevealing(newMessages.length > 0);
     setGame(nextGame);
 
-    for (const message of queuedMessages) {
+    let typingNeeded = true;  // first non-user message gets typing sim
+    for (const message of newMessages) {
       const isMyMessage = message.playerId === nextGame.playerId;
       const isSpeech = message.type === "speech" || message.type === "discussion";
 
-      // Simulate typing delay for other players' messages (AI and other humans)
-      if (isSpeech && !isMyMessage) {
-        const charDelay = Math.min(message.content.length * 60, 3000);
-        const typingDelay = 800 + charDelay;
-        // Show "typing" indicator
-        setActiveTableMessage({
-          ...message,
-          content: "正在输入..."
-        });
-        await wait(typingDelay);
+      try {
+        // Typing simulation: only for first non-user message after a gap
+        if (isSpeech && !isMyMessage && typingNeeded) {
+          await wait(Math.min(300 + message.content.length * 25, 1000));
+          typingNeeded = false;
+        }
+
+        setVisibleMessages((current) => [...current, message]);
+
+        if (message.playerId && message.type !== "vote") {
+          setActiveTableMessage(message);
+        }
+
+        if (isSpeech) {
+          await wait(isMyMessage ? 1200 : 1500);
+        } else if (message.type === "system") {
+          await wait(800);
+        }
+      } catch {
+        setVisibleMessages((current) => [...current, message]);
       }
 
-      setVisibleMessages((current) => [...current, message]);
-
-      // Show the actual speech bubble
-      if (message.playerId && message.type !== "vote") {
-        setActiveTableMessage(message);
-      }
-
-      // Let reader absorb the message
-      if (isSpeech) {
-        await wait(isMyMessage ? 800 : 2200);
-      } else if (message.type === "system") {
-        await wait(600);
-      }
     }
 
-    // Clear bubble after all messages revealed
-    await wait(600);
     setActiveTableMessage(null);
     setRevealing(false);
 
@@ -833,6 +833,11 @@ function TextInput({
   const isWaitingForOthers = isWhoIsAI && disabled && !loading;
   const isQuestioning = game.status === "questioning";
   const showTimer = (isMyTurn || (!isWhoIsAI && !disabled)) && !loading;
+  const inputDisabled = loading || disabled;
+  const handleVoiceTranscript = useCallback((text: string) => {
+    setValue(text.slice(0, 90));
+  }, [setValue]);
+
   return (
     <form className="action-panel" onSubmit={onSubmit}>
       <label htmlFor="player-message">
@@ -857,29 +862,39 @@ function TextInput({
         id="player-message"
         value={value}
         onChange={(event) => setValue(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.shiftKey && !loading && !disabled && value.trim()) {
+            event.preventDefault();
+            onSubmit(event as unknown as FormEvent);
+          }
+        }}
         placeholder={
           isWaitingForOthers
             ? "其他玩家正在发言，请耐心等待..."
             : isWhoIsAI
               ? isQuestioning
-                ? "根据前面发言补充、质疑或澄清一句"
-                : "围绕本局话题自然回答一句"
+                ? "补充、质疑或澄清一句（Enter 发送 · Shift+Enter 换行）"
+                : "围绕话题自然回答一句（Enter 发送 · Shift+Enter 换行）"
               : game.status === "speaking"
-                ? "输入一句不露词的描述"
-                : "输入你的质疑或辩解"
+                ? "输入一句不露词的描述（Enter 发送 · Shift+Enter 换行）"
+                : "输入你的质疑或辩解（Enter 发送 · Shift+Enter 换行）"
         }
         maxLength={90}
-        disabled={loading || disabled}
+        disabled={inputDisabled}
       />
       <div className="input-footer">
-        <span className={`char-count ${value.length > 80 ? "near-limit" : ""} ${value.length > 88 ? "at-limit" : ""}`}>
-          {value.length}/90
-        </span>
+        <VoiceInputButton disabled={inputDisabled} onTranscript={handleVoiceTranscript} />
+        <div className="input-meta">
+          <span className="keyboard-hint">Enter 发送 · Shift+Enter 换行</span>
+          <span className={`char-count ${value.length > 80 ? "near-limit" : ""} ${value.length > 88 ? "at-limit" : ""}`}>
+            {value.length}/90
+          </span>
+        </div>
+        <button className="primary-button input-submit-button" type="submit" disabled={inputDisabled || !value.trim()}>
+          <Send size={18} />
+          {loading ? getLoadingText(game) : game.phase.actionLabel}
+        </button>
       </div>
-      <button className="primary-button" type="submit" disabled={loading || disabled || !value.trim()}>
-        <Send size={18} />
-        {loading ? getLoadingText(game) : game.phase.actionLabel}
-      </button>
     </form>
   );
 }
