@@ -363,14 +363,14 @@ export function App() {
 
       // Let reader absorb the message
       if (isSpeech) {
-        await wait(isMyMessage ? 350 : 900);
+        await wait(isMyMessage ? 500 : 1800);
       } else if (message.type === "system") {
         await wait(600);
       }
     }
 
     // Clear bubble after all messages revealed
-    await wait(250);
+    await wait(500);
     setActiveTableMessage(null);
     setRevealing(false);
 
