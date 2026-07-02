@@ -7,9 +7,11 @@ import type {
   PublicGameState,
   PublicPlayer,
   ResultPlayer,
+  RoundResult,
   Vote,
   Winner
 } from "../../shared/game-types";
+import { ABSTAIN_TARGET_ID } from "../../shared/game-types";
 import { getHumanPlayer, getPlayer } from "../domain/game-engine";
 
 const undercoverAvatars: Record<string, { title: string; face: string; accent: string }> = {
@@ -152,9 +154,7 @@ function buildMessages(game: GameSession): ChatMessage[] {
   const roundMessages = game.roundResults.map<ChatMessage>((result) => ({
     id: result.id,
     type: "system",
-    content: game.mode === "who_is_ai"
-      ? `投票结果锁定 ${result.eliminatedPlayerName}。票数: ${formatVoteCounts(result.voteCounts, playerNameById)}${result.isTieBroken ? "（平票随机选定）" : ""}`
-      : `${result.eliminatedPlayerName} 已出局，身份暂不公开。票数: ${formatVoteCounts(result.voteCounts, playerNameById)}${result.isTieBroken ? "（平票随机淘汰）" : ""}`,
+    content: formatRoundResultMessage(game, result, playerNameById),
     round: result.round,
     createdAt: result.createdAt
   }));
@@ -177,8 +177,22 @@ function buildMessages(game: GameSession): ChatMessage[] {
   );
 }
 
+function formatRoundResultMessage(game: GameSession, result: RoundResult, playerNameById: Map<string, string>): string {
+  const counts = formatVoteCounts(result.voteCounts, playerNameById);
+  if (!result.eliminatedPlayerId) {
+    return `本轮无人出局。票数: ${counts}`;
+  }
+
+  if (game.mode === "who_is_ai") {
+    return `投票结果锁定 ${result.eliminatedPlayerName}。票数: ${counts}${result.isTieBroken ? "（平票随机选定）" : ""}`;
+  }
+
+  return `${result.eliminatedPlayerName} 已出局，身份暂不公开。票数: ${counts}${result.isTieBroken ? "（平票随机淘汰）" : ""}`;
+}
+
 function voteToMessage(vote: Vote, playerNameById: Map<string, string>): ChatMessage {
   const voterName = playerNameById.get(vote.voterId) ?? vote.voterId;
+  const isAbstain = vote.targetId === ABSTAIN_TARGET_ID;
   const targetName = playerNameById.get(vote.targetId) ?? vote.targetId;
 
   return {
@@ -186,7 +200,7 @@ function voteToMessage(vote: Vote, playerNameById: Map<string, string>): ChatMes
     type: "vote",
     playerId: vote.voterId,
     playerName: voterName,
-    content: `${voterName} 投给了 ${targetName}`,
+    content: isAbstain ? `${voterName} 弃票` : `${voterName} 投给了 ${targetName}`,
     round: vote.round,
     createdAt: vote.createdAt
   };
@@ -286,6 +300,7 @@ function getUndercoverPhaseInfo(status: GameStatus, round: number) {
 }
 
 function formatVoteCounts(voteCounts: Record<string, number>, nameById: Map<string, string>): string {
+  if (Object.keys(voteCounts).length === 0) return "无人得票";
   return Object.entries(voteCounts)
     .sort(([, a], [, b]) => b - a)
     .map(([id, count]) => `${nameById.get(id) ?? id}(${count}票)`)

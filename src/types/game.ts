@@ -3,6 +3,7 @@ export type PlayerType = "human" | "ai";
 export type PlayerRole = "civilian" | "undercover";
 export type GameStatus = "preparing" | "speaking" | "questioning" | "discussion" | "voting" | "ended";
 export type Winner = "civilian" | "undercover" | "humans" | "ai";
+export const ABSTAIN_TARGET_ID = "__abstain__";
 
 export interface ClientPlayer {
   id: string;

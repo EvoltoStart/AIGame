@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { gameApi } from "../api/game-api";
 import { loadSession, clearSession, saveSession, roomApi } from "../api/room-api";
-import type { ChatMessage, ClientPlayer, GameMode, GameResult, GameStatus, PublicGameState } from "../types/game";
+import { ABSTAIN_TARGET_ID, type ChatMessage, type ClientPlayer, type GameMode, type GameResult, type GameStatus, type PublicGameState } from "../types/game";
 import { LobbyScreen } from "./LobbyScreen";
 import { VoiceInputButton } from "./VoiceInputButton";
 
@@ -88,11 +88,7 @@ export function App() {
     timeoutRef.current = true;
 
     if (isMyVote && game) {
-      // Auto-vote: pick a random target
-      const targets = game.players.filter(p => p.id !== game.playerId && p.alive);
-      if (targets.length > 0) {
-        voteFor(targets[0].id);
-      }
+      voteFor(ABSTAIN_TARGET_ID);
     } else if (isMyTurn && game) {
       // Auto-submit placeholder speech
       const placeholder = "时间不够了，先过了。";
