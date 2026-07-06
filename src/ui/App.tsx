@@ -283,7 +283,7 @@ export function App() {
 
     await run(async () => {
       const content = input.trim();
-      const submitterId = game.mode === "who_is_ai" ? actingPlayerId : game.playerId;
+      const submitterId = game.mode === "who_is_ai" && game.status !== "freechat" ? actingPlayerId : game.playerId;
       if (!submitterId) {
         setError("尚未轮到你操作，请等待。");
         return;
@@ -396,6 +396,9 @@ export function App() {
           <div>
             <p className="eyebrow">PIXEL TABLE</p>
             <h1>{game.mode === "who_is_ai" ? "谁是 AI" : "谁是卧底"}</h1>
+            {game.status === "freechat" && game.chatEndsAt && (
+              <FreechatCountdown endTime={game.chatEndsAt} />
+            )}
           </div>
           {game.status === "preparing" ? (
             <PreparingHUD game={game} onStart={handleStartGame} loading={loading} />
@@ -422,6 +425,18 @@ export function App() {
 
             {game.status === "ended" && result ? (
               <ResultPanel result={result} onRestart={handleRestart} loading={loading} />
+            ) : game.status === "freechat" ? (
+              <TextInput
+                game={game}
+                actingPlayerName={actingPlayer?.name}
+                value={input}
+                setValue={setInput}
+                onSubmit={submitText}
+                loading={loading || revealing}
+                disabled={false}
+                timeLeft={timeLeft}
+                isMyTurn={true}
+              />
             ) : game.status === "preparing" ? (
               <PreparingPanel game={game} onStart={handleStartGame} loading={loading} onRefreshGame={() => {
                 const session = loadSession();
@@ -766,6 +781,24 @@ function PreparingPanel({ game, onStart, loading, onRefreshGame }: { game: Publi
   );
 }
 
+function FreechatCountdown({ endTime }: { endTime: string }) {
+  const [left, setLeft] = useState(() => Math.max(0, Math.ceil((new Date(endTime).getTime() - Date.now()) / 1000)));
+  useEffect(() => {
+    const tick = () => setLeft(Math.max(0, Math.ceil((new Date(endTime).getTime() - Date.now()) / 1000)));
+    tick();
+    const id = setInterval(tick, 500);
+    return () => clearInterval(id);
+  }, [endTime]);
+  const min = Math.floor(left / 60);
+  const sec = (left % 60).toString().padStart(2, "0");
+  return (
+    <div className={`freechat-timer ${left <= 15 ? "urgent" : ""}`}>
+      <span className="freechat-timer-label">自由讨论</span>
+      <span className="freechat-timer-value">{min}:{sec}</span>
+    </div>
+  );
+}
+
 function PhasePanel({ game }: { game: PublicGameState }) {
   return (
     <section className="phase-panel">
@@ -778,9 +811,14 @@ function PhasePanel({ game }: { game: PublicGameState }) {
       </div>
       <p>{game.phase.helperText}</p>
       <div className="phase-steps" aria-label="流程进度">
-        <PhaseStep active={game.status === "speaking"} done={hasReached(game.status, "questioning")} label="发言" />
-        {game.mode === "who_is_ai" && <PhaseStep active={game.status === "questioning"} done={hasReached(game.status, "voting")} label="追问" />}
-        {game.mode === "undercover" && <PhaseStep active={game.status === "discussion"} done={hasReached(game.status, "voting")} label="讨论" />}
+        {game.mode === "who_is_ai" ? (
+          <PhaseStep active={game.status === "freechat"} done={hasReached(game.status, "voting")} label="自由讨论" />
+        ) : (
+          <>
+            <PhaseStep active={game.status === "speaking"} done={hasReached(game.status, "discussion")} label="发言" />
+            <PhaseStep active={game.status === "discussion"} done={hasReached(game.status, "voting")} label="讨论" />
+          </>
+        )}
         <PhaseStep active={game.status === "voting"} done={game.status === "ended"} label="投票" />
         <PhaseStep active={game.status === "ended"} done={game.status === "ended"} label="结算" />
       </div>
@@ -826,10 +864,11 @@ function TextInput({
   isMyTurn: boolean;
 }) {
   const isWhoIsAI = game.mode === "who_is_ai";
-  const isWaitingForOthers = isWhoIsAI && disabled && !loading;
+  const isFreechat = game.status === "freechat";
+  const isWaitingForOthers = isWhoIsAI && !isFreechat && disabled && !loading;
   const isQuestioning = game.status === "questioning";
-  const showTimer = (isMyTurn || (!isWhoIsAI && !disabled)) && !loading;
-  const inputDisabled = loading || disabled;
+  const showTurnTimer = !isFreechat && (isMyTurn || (!isWhoIsAI && !disabled)) && !loading;
+  const inputDisabled = isFreechat ? loading : (loading || disabled);
   const handleVoiceTranscript = useCallback((text: string) => {
     setValue(text.slice(0, 90));
   }, [setValue]);
@@ -838,17 +877,19 @@ function TextInput({
     <form className="action-panel" onSubmit={onSubmit}>
       <label htmlFor="player-message">
         <span>
-          {isWhoIsAI
-            ? isWaitingForOthers
-              ? "等待其他玩家发言"
-              : isQuestioning
-                ? `轮到 ${actingPlayerName ?? "玩家"} 追问复盘`
-                : `轮到 ${actingPlayerName ?? "玩家"} 发言`
-            : game.status === "speaking"
-              ? "你的发言"
-              : "你的讨论"}
+          {isFreechat
+            ? "发言"
+            : isWhoIsAI
+              ? isWaitingForOthers
+                ? "等待其他玩家发言"
+                : isQuestioning
+                  ? `轮到 ${actingPlayerName ?? "玩家"} 追问复盘`
+                  : `轮到 ${actingPlayerName ?? "玩家"} 发言`
+              : game.status === "speaking"
+                ? "你的发言"
+                : "你的讨论"}
         </span>
-        {showTimer && (
+        {showTurnTimer && (
           <span className={`turn-timer ${timeLeft <= 5 ? "urgent" : ""}`}>
             {timeLeft}s
           </span>
@@ -859,21 +900,23 @@ function TextInput({
         value={value}
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.shiftKey && !loading && !disabled && value.trim()) {
+          if (event.key === "Enter" && !event.shiftKey && !loading && !inputDisabled && value.trim()) {
             event.preventDefault();
             onSubmit(event as unknown as FormEvent);
           }
         }}
         placeholder={
-          isWaitingForOthers
-            ? "其他玩家正在发言，请耐心等待..."
-            : isWhoIsAI
-              ? isQuestioning
-                ? "补充、质疑或澄清一句（Enter 发送 · Shift+Enter 换行）"
-                : "围绕话题自然回答一句（Enter 发送 · Shift+Enter 换行）"
-              : game.status === "speaking"
-                ? "输入一句不露词的描述（Enter 发送 · Shift+Enter 换行）"
-                : "输入你的质疑或辩解（Enter 发送 · Shift+Enter 换行）"
+          isFreechat
+            ? "自由发言，10秒冷却（Enter 发送）"
+            : isWaitingForOthers
+              ? "其他玩家正在发言，请耐心等待..."
+              : isWhoIsAI
+                ? isQuestioning
+                  ? "补充、质疑或澄清一句（Enter 发送 · Shift+Enter 换行）"
+                  : "围绕话题自然回答一句（Enter 发送 · Shift+Enter 换行）"
+                : game.status === "speaking"
+                  ? "输入一句不露词的描述（Enter 发送 · Shift+Enter 换行）"
+                  : "输入你的质疑或辩解（Enter 发送 · Shift+Enter 换行）"
         }
         maxLength={90}
         disabled={inputDisabled}
@@ -1031,11 +1074,12 @@ function buildTableMessageByPlayer(message: ChatMessage | null): Map<string, Cha
 }
 
 function hasReached(status: GameStatus, target: GameStatus): boolean {
-  const order: GameStatus[] = ["preparing", "speaking", "questioning", "discussion", "voting", "ended"];
+  const order: GameStatus[] = ["preparing", "freechat", "speaking", "questioning", "discussion", "voting", "ended"];
   return order.indexOf(status) >= order.indexOf(target);
 }
 
 function statusLabel(status: GameStatus): string {
+  if (status === "freechat") return "自由讨论";
   if (status === "speaking") return "发言";
   if (status === "questioning") return "追问";
   if (status === "discussion") return "讨论";

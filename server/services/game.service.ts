@@ -10,8 +10,11 @@ import {
   advanceAfterVoteResolution,
   advanceWhoIsAITurn,
   advanceWhoIsAIVoteTurn,
+  canPlayerSpeak,
+  checkFreechatEnded,
   createGameSession,
   createWhoIsAISession,
+  endFreechat,
   GameRuleError,
   getAlivePlayers,
   getHumanPlayer,
@@ -148,7 +151,7 @@ export class GameService {
 
     syncRoomPlayersIntoPreparingGame(game, room.players.map((p) => ({ id: p.id, name: p.name })));
     startWhoIsAIGame(game);
-    await this.autoAdvanceWhoIsAI(game);
+    this.startFreechatScheduler(game);
     await this.repository.save(game);
     return serializePublicGame(game, hostPlayerId);
   }
@@ -184,6 +187,10 @@ export class GameService {
 
   async getGame(gameId: string, requestingPlayerId?: string): Promise<PublicGameState> {
     const game = await this.requireGame(gameId);
+    if (game.status === "freechat" && checkFreechatEnded(game)) {
+      endFreechat(game);
+      await this.repository.save(game);
+    }
     return serializePublicGame(game, requestingPlayerId);
   }
 
@@ -202,6 +209,11 @@ export class GameService {
     addSpeech(game, playerId, content);
 
     if (game.mode === "who_is_ai") {
+      if (game.status === "freechat") {
+        // Free-chat: no turn advancement, just save and return
+        await this.repository.save(game);
+        return serializePublicGame(game, requestingPlayerId);
+      }
       advanceWhoIsAITurn(game);
       await this.autoAdvanceWhoIsAI(game);
       await this.repository.save(game);
@@ -257,8 +269,9 @@ export class GameService {
 
       advanceWhoIsAIVoteTurn(game);
 
-      // If game continues to next round, auto-advance AI turns
-      if (game.status === "speaking") {
+      if (game.status === "freechat") {
+        this.startFreechatScheduler(game);
+      } else if (game.status === "speaking") {
         await this.autoAdvanceWhoIsAI(game);
       }
 
@@ -350,6 +363,52 @@ export class GameService {
         addVote(game, aiPlayer.id, ABSTAIN_TARGET_ID);
       }
     }
+  }
+
+  // Free-chat AI scheduler: AI players speak autonomously during freechat
+  private startFreechatScheduler(game: GameSession): void {
+    if (game.mode !== "who_is_ai" || game.status !== "freechat") return;
+
+    const aiPlayers = game.players.filter(p => p.type === "ai" && p.alive);
+    if (aiPlayers.length === 0) return;
+
+    // Check every 2 seconds if any AI should speak
+    const interval = setInterval(async () => {
+      if (game.status !== "freechat") {
+        clearInterval(interval);
+        return;
+      }
+      // End freechat if time's up
+      if (checkFreechatEnded(game)) {
+        endFreechat(game);
+        await this.repository.save(game);
+        clearInterval(interval);
+        return;
+      }
+
+      for (const ai of aiPlayers) {
+        if (!ai.alive || !canPlayerSpeak(game, ai.id)) continue;
+        // ~35% per check → each AI speaks ~every 9s on average
+        if (Math.random() > 0.35) continue;
+
+        try {
+          const speech = await this.ai.generateHumanLikeSpeech(game, ai);
+          addSpeech(game, ai.id, speech);
+          await this.repository.save(game);
+        } catch { /* skip this round, try next time */ }
+      }
+    }, 2000);
+
+    // Safety: max check count to prevent infinite loop
+    const maxChecks = 180; // 180 * 2s = 6 min
+    let checkCount = 0;
+    const safetyInterval = setInterval(() => {
+      checkCount += 1;
+      if (checkCount >= maxChecks) {
+        clearInterval(interval);
+        clearInterval(safetyInterval);
+      }
+    }, 3000);
   }
 
   private async autoAdvanceWhoIsAI(game: GameSession): Promise<void> {

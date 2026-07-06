@@ -52,6 +52,7 @@ export function serializePublicGame(game: GameSession, requestingPlayerId?: stri
     roundResults: game.roundResults,
     phase: getPhaseInfo(game, requestingPlayerId),
     latestEvent: messages.at(-1),
+    chatEndsAt: game.chatEndsAt,
     winner: game.winner,
     _tiebreakRetry: game._tiebreakRetry,
     _tiebreakCandidates: game._tiebreakCandidates
@@ -217,6 +218,13 @@ function getPhaseInfo(game: GameSession, requestingPlayerId?: string) {
   }
 
   if (game.mode === "who_is_ai") {
+    if (game.status === "freechat") {
+      return {
+        title: "自由讨论",
+        actionLabel: "发送",
+        helperText: "所有玩家自由发言，10秒冷却，倒计时结束进入投票。"
+      };
+    }
     if (game._tiebreakRetry) {
       const names = (game._tiebreakCandidates ?? []).map(id => game.players.find(p => p.id === id)?.name ?? id).join("、");
       return {

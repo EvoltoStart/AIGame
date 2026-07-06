@@ -474,6 +474,44 @@ h1 {
   min-height: 88px;
 }
 
+.freechat-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 4px 12px;
+  border: 2px solid var(--cyan);
+  background: rgba(91, 231, 255, 0.08);
+}
+
+.freechat-timer-label {
+  color: var(--cyan);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.freechat-timer-value {
+  color: var(--paper);
+  font-size: 22px;
+  font-weight: 950;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 2px;
+}
+
+.freechat-timer.urgent {
+  border-color: #ff4f5d;
+  background: rgba(255, 79, 93, 0.1);
+  animation: timer-urgent 500ms steps(2, end) infinite;
+}
+
+.freechat-timer.urgent .freechat-timer-value {
+  color: #ff4f5d;
+}
+
+.freechat-timer.urgent .freechat-timer-label {
+  color: #ff4f5d;
+}
+
 .hud-bar h1 {
   font-size: clamp(30px, 4vw, 52px);
 }
