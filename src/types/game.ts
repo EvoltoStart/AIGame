@@ -1,8 +1,9 @@
 export type GameMode = "undercover" | "who_is_ai";
 export type PlayerType = "human" | "ai";
 export type PlayerRole = "civilian" | "undercover";
-export type GameStatus = "preparing" | "speaking" | "questioning" | "discussion" | "voting" | "ended";
+export type GameStatus = "preparing" | "freechat" | "speaking" | "questioning" | "discussion" | "voting" | "ended";
 export type Winner = "civilian" | "undercover" | "humans" | "ai";
+export const ABSTAIN_TARGET_ID = "__abstain__";
 
 export interface ClientPlayer {
   id: string;
@@ -72,6 +73,7 @@ export interface PublicGameState {
   roundResults: RoundResult[];
   phase: PhaseInfo;
   latestEvent?: ChatMessage;
+  chatEndsAt?: string;
   winner?: Winner;
   _tiebreakRetry?: boolean;
   _tiebreakCandidates?: string[];

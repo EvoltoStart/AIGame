@@ -92,6 +92,14 @@ export const gameApi = {
     });
   },
 
+  generateAssist(gameId: string, playerId?: string, secret?: string) {
+    return request<{ text: string }>(`/api/game/${gameId}/assist`, {
+      method: "POST",
+      body: JSON.stringify({ playerId }),
+      headers: authHeaders(playerId, secret)
+    });
+  },
+
   restartGame(gameId: string, playerId?: string, secret?: string) {
     return request<PublicGameState>(`/api/game/${gameId}/restart`, {
       method: "POST",

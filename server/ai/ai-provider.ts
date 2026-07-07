@@ -1,4 +1,4 @@
-import type { AIDiscussionInput, AIHumanLikeSpeechInput, AISpeechInput, AIVoteInput } from "./ai-types";
+import type { AIAssistInput, AIDiscussionInput, AIHumanLikeSpeechInput, AISpeechInput, AIVoteInput } from "./ai-types";
 
 export interface AIProvider {
   generateSpeech(input: AISpeechInput): Promise<string>;
@@ -6,4 +6,5 @@ export interface AIProvider {
   generateVote(input: AIVoteInput): Promise<string>;
   generateHumanLikeSpeech?(input: AIHumanLikeSpeechInput): Promise<string>;
   generateTopic?(): Promise<string>;
+  generateAssist?(input: AIAssistInput): Promise<string>;
 }

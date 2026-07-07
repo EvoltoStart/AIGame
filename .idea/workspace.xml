@@ -4,13 +4,7 @@
     <option name="autoReloadType" value="ALL" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="88d1764e-54b8-4c57-afcb-0056a4490d31" name="更改" comment="">
-      <change beforePath="$PROJECT_DIR$/server/controllers/game.controller.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/controllers/game.controller.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/server/routes/game.routes.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/routes/game.routes.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/server/services/game.service.ts" beforeDir="false" afterPath="$PROJECT_DIR$/server/services/game.service.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/api/game-api.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/api/game-api.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/ui/App.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/ui/App.tsx" afterDir="false" />
-    </list>
+    <list default="true" id="88d1764e-54b8-4c57-afcb-0056a4490d31" name="更改" comment="更新" />
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
@@ -18,6 +12,11 @@
   </component>
   <component name="GOROOT" url="file://D:/GoLang/library/pkg/mod/golang.org/toolchain@v0.0.1-go1.25.9.windows-amd64" />
   <component name="Git.Settings">
+    <option name="RECENT_BRANCH_BY_REPOSITORY">
+      <map>
+        <entry key="$PROJECT_DIR$" value="master" />
+      </map>
+    </option>
     <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
   </component>
   <component name="GitHubPullRequestSearchHistory">{
@@ -51,7 +50,7 @@
     "RunOnceActivity.go.formatter.settings.were.checked": "true",
     "RunOnceActivity.go.modules.go.list.on.any.changes.was.set": "true",
     "RunOnceActivity.typescript.service.memoryLimit.init": "true",
-    "git-widget-placeholder": "main",
+    "git-widget-placeholder": "master",
     "go.sdk.automatically.set": "true",
     "last_opened_file_path": "C:/Users/21712/Desktop/xxx/chat",
     "nodejs_package_manager_path": "npm",
@@ -78,5 +77,20 @@
   </component>
   <component name="TypeScriptGeneratedFilesManager">
     <option name="version" value="3" />
+  </component>
+  <component name="Vcs.Log.Tabs.Properties">
+    <option name="TAB_STATES">
+      <map>
+        <entry key="MAIN">
+          <value>
+            <State />
+          </value>
+        </entry>
+      </map>
+    </option>
+  </component>
+  <component name="VcsManagerConfiguration">
+    <MESSAGE value="更新" />
+    <option name="LAST_COMMIT_MESSAGE" value="更新" />
   </component>
 </project>

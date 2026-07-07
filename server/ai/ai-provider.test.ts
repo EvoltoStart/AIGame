@@ -11,6 +11,7 @@ import type { GameRepository } from "../repositories/game.repository";
 import type { RoomRepository } from "../repositories/room.repository";
 import type { Room } from "../../shared/room-types";
 import type { GameSession } from "../../shared/game-types";
+import { VoiceController } from "../controllers/voice.controller";
 
 const speechInput: AISpeechInput = {
   role: "civilian",
@@ -53,6 +54,9 @@ const speechSystemPrompt = buildSpeechMessages(speechInput)[0].content;
 assert.ok(speechSystemPrompt.includes('AI 2'));
 assert.ok(speechSystemPrompt.includes('不要重复别人刚说过的话'));
 assert.ok(speechSystemPrompt.includes('绝对禁止说出自己的词牌'));
+assert.ok(speechSystemPrompt.includes('当前场上玩家'));
+assert.ok(!speechSystemPrompt.includes('小林'));
+assert.ok(!speechSystemPrompt.includes('阿北'));
 const voteSys = buildVoteMessages(voteInput)[0].content;
 assert.ok(voteSys.includes('targetId'));
 
@@ -69,7 +73,11 @@ const humanLikePrompt = buildHumanLikeSpeechMessages({
 })[0].content;
 assert.ok(humanLikePrompt.includes('藏了一个AI'));
 assert.ok(humanLikePrompt.includes('话题是'));
-assert.ok(humanLikePrompt.includes('绝对不提AI'));
+assert.ok(humanLikePrompt.includes('我不是AI'));
+assert.ok(humanLikePrompt.includes('你更像AI'));
+assert.ok(humanLikePrompt.includes('绝对不提模型'));
+assert.ok(!humanLikePrompt.includes('小林'));
+assert.ok(!humanLikePrompt.includes('阿北'));
 
 assert.deepEqual(
   shufflePlayers(["ai_1", "ai_2", "ai_3"], createFixedRandom([0.1, 0.8])),
@@ -80,6 +88,9 @@ const config = loadAIConfig({
   AI_PROVIDER: "openai",
   OPENAI_API_KEY: "test-key",
   OPENAI_MODEL: "base-model",
+  OPENAI_AI_1_MODEL: "model-for-ai-1",
+  OPENAI_AI_2_MODEL: "model-for-ai-2",
+  OPENAI_AI_3_MODEL: "model-for-ai-3",
   OPENAI_VOTE_MODEL: "vote-model",
   AI_TIMEOUT_MS: "3000"
 });
@@ -87,7 +98,45 @@ assert.equal(config.provider, "openai");
 assert.equal(config.speechModel, "base-model");
 assert.equal(config.discussionModel, "base-model");
 assert.equal(config.voteModel, "vote-model");
+assert.deepEqual(config.playerModels, {
+  ai_1: "model-for-ai-1",
+  ai_2: "model-for-ai-2",
+  ai_3: "model-for-ai-3"
+});
 assert.equal(config.timeoutMs, 3000);
+
+async function testVoiceControllerDisabled() {
+  let statusCode = 200;
+  let payload: unknown = null;
+  const controller = new VoiceController({
+    stt: {
+      provider: "browser",
+      language: "zh-CN",
+      timeoutMs: 15000,
+      maxAudioBytes: 1024
+    }
+  });
+
+  await controller.transcribe(
+    {
+      body: Buffer.from("test"),
+      headers: { "content-type": "audio/webm" }
+    } as any,
+    {
+      status(code: number) {
+        statusCode = code;
+        return this;
+      },
+      json(value: unknown) {
+        payload = value;
+        return this;
+      }
+    } as any
+  );
+
+  assert.equal(statusCode, 503);
+  assert.deepEqual(payload, { message: "服务器语音识别未启用，请使用手动输入或浏览器语音输入。" });
+}
 
 async function testWhoIsAIFlow() {
   const repository = new MemoryRepository();
@@ -168,6 +217,24 @@ async function testWhoIsAIFlow() {
   assert.equal(current.players.find((player) => player.id === aiPlayerId)?.type, "ai");
 }
 
+async function testUndercoverSpeechReturnsBeforeAIReplies() {
+  const repository = new MemoryRepository();
+  const service = new GameService(repository, new AIOrchestrator(new SlowAIProvider()), new MemoryRoomRepository());
+  const current = await service.createGame("undercover");
+
+  const startedAt = Date.now();
+  const afterHumanSpeech = await service.submitSpeech(current.gameId, current.playerId, "先说一个比较日常的描述");
+  const durationMs = Date.now() - startedAt;
+
+  assert.ok(durationMs < 200, `真人发言接口不应等待 AI 全部回复，实际耗时 ${durationMs}ms`);
+  assert.equal(afterHumanSpeech.messages.filter((message) => message.type === "speech").length, 1);
+
+  await waitFor(async () => {
+    const updated = await service.getGame(current.gameId, current.playerId);
+    return updated.messages.filter((message) => message.type === "speech").length > 1;
+  });
+}
+
 function createFixedRandom(values: number[]): () => number {
   let index = 0;
   return () => values[index++] ?? 0;
@@ -231,6 +298,24 @@ class FixedAIProvider implements AIProvider {
   }
 }
 
+class SlowAIProvider extends FixedAIProvider {
+  async generateSpeech(input: AISpeechInput): Promise<string> {
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    return super.generateSpeech(input);
+  }
+}
+
+async function waitFor(predicate: () => Promise<boolean>, timeoutMs = 3000): Promise<void> {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    if (await predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.fail("等待条件超时");
+}
+
 await testWhoIsAIFlow();
+await testUndercoverSpeechReturnsBeforeAIReplies();
+await testVoiceControllerDisabled();
 
 console.log("AI provider tests passed");

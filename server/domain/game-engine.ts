@@ -9,6 +9,7 @@ import type {
   Vote,
   Winner
 } from "../../shared/game-types";
+import { ABSTAIN_TARGET_ID } from "../../shared/game-types";
 import { wordPairs } from "../data/word-pairs";
 import { createId } from "./id";
 import { getSpeechIntensity } from "./speech-intensity";
@@ -147,9 +148,56 @@ export function startWhoIsAIGame(game: GameSession): void {
     player.name = namePool[index] ?? `${index + 1}号`;
   });
 
-  game.status = "speaking";
+  // Who-is-AI: start in free-chat mode
+  game.status = "freechat";
   game.round = 1;
-  game.currentTurnPlayerId = game.players.find(p => p.alive)?.id ?? game.players[0].id;
+  game.lastSpeechTime = {};
+  const chatSeconds = 180; // 3 minutes, could be configurable
+  game.chatEndsAt = new Date(Date.now() + chatSeconds * 1000).toISOString();
+  game.currentTurnPlayerId = undefined;
+  touch(game);
+}
+
+// Free-chat speech cooldown: 10 seconds between speeches per player
+const FREE_CHAT_COOLDOWN_MS = 10_000;
+
+export function canPlayerSpeak(game: GameSession, playerId: string): boolean {
+  if (game.status !== "freechat") return false;
+  const lastTime = game.lastSpeechTime?.[playerId];
+  if (!lastTime) return true;
+  return Date.now() - new Date(lastTime).getTime() >= FREE_CHAT_COOLDOWN_MS;
+}
+
+export function getCooldownRemaining(game: GameSession, playerId: string): number {
+  const lastTime = game.lastSpeechTime?.[playerId];
+  if (!lastTime) return 0;
+  const remaining = FREE_CHAT_COOLDOWN_MS - (Date.now() - new Date(lastTime).getTime());
+  return Math.max(0, remaining);
+}
+
+export function checkFreechatEnded(game: GameSession): boolean {
+  if (game.status !== "freechat" || !game.chatEndsAt) return false;
+  return Date.now() >= new Date(game.chatEndsAt).getTime();
+}
+
+function restartFreechatPhase(game: GameSession): void {
+  game.round += 1;
+  game.status = "freechat";
+  game.lastSpeechTime = {};
+  const chatSeconds = 180;
+  game.chatEndsAt = new Date(Date.now() + chatSeconds * 1000).toISOString();
+  game.currentTurnPlayerId = undefined;
+  game.currentVotePlayerId = undefined;
+  game._tiebreakRetry = undefined;
+  game._tiebreakCount = undefined;
+  game._tiebreakCandidates = undefined;
+}
+
+export function endFreechat(game: GameSession): void {
+  game.status = "voting";
+  game.currentTurnPlayerId = undefined;
+  game.currentVotePlayerId = getWhoIsAIHumanPlayers(game)[0]?.id;
+  game.chatEndsAt = undefined;
   touch(game);
 }
 
@@ -166,18 +214,29 @@ export function addSpeech(game: GameSession, playerId: string, content: string):
   if (game.status === "preparing") {
     throw new GameRuleError("游戏尚未开始，请等待房主开始。");
   }
-  if (game.status !== "speaking" && game.status !== "questioning") {
+  if (game.status !== "speaking" && game.status !== "questioning" && game.status !== "freechat") {
     throw new GameRuleError("当前不是发言阶段。");
   }
 
   const player = requireAlivePlayer(game, playerId);
-  if (game.mode === "who_is_ai" && game.currentTurnPlayerId !== player.id) {
+
+  // Free-chat mode: cooldown check, no turn order
+  if (game.status === "freechat") {
+    if (!canPlayerSpeak(game, playerId)) {
+      const remaining = Math.ceil(getCooldownRemaining(game, playerId) / 1000);
+      throw new GameRuleError(`发言太快了，请再等 ${remaining} 秒。`);
+    }
+    game.lastSpeechTime = game.lastSpeechTime ?? {};
+    game.lastSpeechTime[playerId] = new Date().toISOString();
+  } else if (game.mode === "who_is_ai" && game.currentTurnPlayerId !== player.id) {
     throw new GameRuleError(`还没轮到 ${player.name} 发言。`);
   }
 
-  const existing = game.speeches.find((speech) => speech.round === game.round && speech.playerId === player.id);
-  if (existing) {
-    throw new GameRuleError(`${player.name} 本轮已经发过言。`);
+  if (game.status !== "freechat") {
+    const existing = game.speeches.find((speech) => speech.round === game.round && speech.playerId === player.id);
+    if (existing) {
+      throw new GameRuleError(`${player.name} 本轮已经发过言。`);
+    }
   }
 
   const speech: Speech = {
@@ -228,14 +287,16 @@ export function addVote(game: GameSession, voterId: string, targetId: string): V
     throw new GameRuleError("当前不是投票阶段。");
   }
 
-  // Tiebreak: only allow voting for tied candidates
-  if (game._tiebreakRetry && game._tiebreakCandidates && !game._tiebreakCandidates.includes(targetId)) {
+  const isAbstain = targetId === ABSTAIN_TARGET_ID;
+
+  // Tiebreak: only allow voting for tied candidates, or abstaining.
+  if (!isAbstain && game._tiebreakRetry && game._tiebreakCandidates && !game._tiebreakCandidates.includes(targetId)) {
     throw new GameRuleError("平票加时阶段只能投给平票的候选人。");
   }
 
   const voter = requireAlivePlayer(game, voterId);
-  const target = requireAlivePlayer(game, targetId);
-  if (voter.id === target.id) {
+  const target = isAbstain ? null : requireAlivePlayer(game, targetId);
+  if (target && voter.id === target.id) {
     throw new GameRuleError("不能投自己。");
   }
 
@@ -252,7 +313,7 @@ export function addVote(game: GameSession, voterId: string, targetId: string): V
     id: createId("vote"),
     round: game.round,
     voterId: voter.id,
-    targetId: target.id,
+    targetId: target?.id ?? ABSTAIN_TARGET_ID,
     createdAt: new Date().toISOString()
   };
 
@@ -348,8 +409,24 @@ export function resolveRoundVotes(game: GameSession): RoundResult {
   }
 
   const voteCounts = countVotes(roundVotes);
+  const entries = Object.entries(voteCounts);
+  if (entries.length === 0) {
+    const roundResult: RoundResult = {
+      id: createId("round"),
+      round: game.round,
+      eliminatedPlayerId: "",
+      eliminatedPlayerName: "",
+      voteCounts,
+      isTieBroken: false,
+      createdAt: new Date().toISOString()
+    };
+    game.roundResults.push(roundResult);
+    touch(game);
+    return roundResult;
+  }
+
   const maxVotes = Math.max(...Object.values(voteCounts));
-  const candidates = Object.entries(voteCounts)
+  const candidates = entries
     .filter(([, count]) => count === maxVotes)
     .map(([playerId]) => playerId);
   const eliminatedPlayerId = pickRandom(candidates);
@@ -420,11 +497,12 @@ export function resolveWhoIsAIVotes(game: GameSession): RoundResult {
   const voteCounts = countVotes(roundVotes);
   const entries = Object.entries(voteCounts);
   if (entries.length === 0) {
-    game.status = "ended";
-    game.winner = "ai";
-    game.currentVotePlayerId = undefined;
+    delete game._tiebreakRetry;
+    delete game._tiebreakCandidates;
+    delete game._tiebreakCount;
+    restartFreechatPhase(game);
     const fallbackResult: RoundResult = {
-      id: createId("round"), round: game.round,
+      id: createId("round"), round: game.round - 1,
       eliminatedPlayerId: "",
       eliminatedPlayerName: "",
       voteCounts, isTieBroken: false,
@@ -449,9 +527,12 @@ export function resolveWhoIsAIVotes(game: GameSession): RoundResult {
       game._tiebreakRetry = true;
       game._tiebreakCount = retryCount;
       game._tiebreakCandidates = topCandidates;
-      game.status = "speaking";
-      game.round += 1;
-      game.currentTurnPlayerId = alivePlayers[0]?.id;
+      game.status = "freechat";
+      game.lastSpeechTime = {};
+      // Short tiebreak discussion: 60 seconds
+      const tiebreakSeconds = 60;
+      game.chatEndsAt = new Date(Date.now() + tiebreakSeconds * 1000).toISOString();
+      game.currentTurnPlayerId = undefined;
       game.currentVotePlayerId = undefined;
       const noticeResult: RoundResult = {
         id: createId("round"), round: game.round,
@@ -487,10 +568,7 @@ export function resolveWhoIsAIVotes(game: GameSession): RoundResult {
     game.status = "ended";
     game.winner = "ai";
   } else {
-    game.round += 1;
-    game.status = "speaking";
-    game.currentTurnPlayerId = game.players.find(p => p.alive)?.id;
-    game.currentVotePlayerId = undefined;
+    restartFreechatPhase(game);
   }
 
   const roundResult: RoundResult = {
@@ -585,6 +663,7 @@ function requireAlivePlayer(game: GameSession, playerId: string): Player {
 function countVotes(votes: Vote[]): Record<string, number> {
   const voteCounts: Record<string, number> = {};
   for (const vote of votes) {
+    if (vote.targetId === ABSTAIN_TARGET_ID) continue;
     voteCounts[vote.targetId] = (voteCounts[vote.targetId] ?? 0) + 1;
   }
   return voteCounts;

@@ -1,0 +1,30 @@
+Index: server/ai/ai-config.ts
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>export type AIProviderName = \"mock\" | \"openai\";\r\n\r\nexport interface OpenAIModelConfig {\r\n  provider: AIProviderName;\r\n  apiKey?: string;\r\n  baseUrl: string;\r\n  speechModel: string;\r\n  discussionModel: string;\r\n  voteModel: string;\r\n  timeoutMs: number;\r\n}\r\n\r\nconst defaultModel = \"Doubao Seed Character\";\r\n\r\nexport function loadAIConfig(env: NodeJS.ProcessEnv = process.env): OpenAIModelConfig {\r\n  const provider = normalizeProvider(env.AI_PROVIDER);\r\n  const model = readEnv(env.OPENAI_MODEL, defaultModel);\r\n\r\n  return {\r\n    provider,\r\n    apiKey: env.OPENAI_API_KEY,\r\n    baseUrl: readEnv(env.OPENAI_BASE_URL, \"https://api.openai.com/v1\"),\r\n    speechModel: readEnv(env.OPENAI_SPEECH_MODEL, model),\r\n    discussionModel: readEnv(env.OPENAI_DISCUSSION_MODEL, model),\r\n    voteModel: readEnv(env.OPENAI_VOTE_MODEL, model),\r\n    timeoutMs: readPositiveNumber(env.AI_TIMEOUT_MS, 30000)\r\n  };\r\n}\r\n\r\nfunction normalizeProvider(value: string | undefined): AIProviderName {\r\n  if (value === \"openai\") return \"openai\";\r\n  return \"mock\";\r\n}\r\n\r\nfunction readEnv(value: string | undefined, fallback: string): string {\r\n  const trimmed = value?.trim();\r\n  return trimmed ? trimmed : fallback;\r\n}\r\n\r\nfunction readPositiveNumber(value: string | undefined, fallback: number): number {\r\n  const parsed = Number(value);\r\n  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;\r\n}\r\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/server/ai/ai-config.ts b/server/ai/ai-config.ts
+--- a/server/ai/ai-config.ts	(revision b73d729d159fa629e53ae8214ca12da6c4d37f8d)
++++ b/server/ai/ai-config.ts	(date 1782904853689)
+@@ -7,6 +7,7 @@
+   speechModel: string;
+   discussionModel: string;
+   voteModel: string;
++  playerModels: Record<string, string>;
+   timeoutMs: number;
+ }
+ 
+@@ -23,6 +24,11 @@
+     speechModel: readEnv(env.OPENAI_SPEECH_MODEL, model),
+     discussionModel: readEnv(env.OPENAI_DISCUSSION_MODEL, model),
+     voteModel: readEnv(env.OPENAI_VOTE_MODEL, model),
++    playerModels: {
++      ai_1: readEnv(env.OPENAI_AI_1_MODEL, model),
++      ai_2: readEnv(env.OPENAI_AI_2_MODEL, model),
++      ai_3: readEnv(env.OPENAI_AI_3_MODEL, model)
++    },
+     timeoutMs: readPositiveNumber(env.AI_TIMEOUT_MS, 30000)
+   };
+ }

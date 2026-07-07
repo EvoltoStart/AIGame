@@ -1,3 +1,5 @@
+import { appConfig } from "../config/app-config";
+
 export type AIProviderName = "mock" | "openai";
 
 export interface OpenAIModelConfig {
@@ -7,34 +9,56 @@ export interface OpenAIModelConfig {
   speechModel: string;
   discussionModel: string;
   voteModel: string;
+  playerModels: Record<string, string>;
   timeoutMs: number;
 }
 
-const defaultModel = "Doubao Seed Character";
+type AIConfigOverrides = Partial<Record<
+  | "AI_PROVIDER"
+  | "OPENAI_API_KEY"
+  | "OPENAI_BASE_URL"
+  | "OPENAI_MODEL"
+  | "OPENAI_SPEECH_MODEL"
+  | "OPENAI_DISCUSSION_MODEL"
+  | "OPENAI_VOTE_MODEL"
+  | "OPENAI_AI_1_MODEL"
+  | "OPENAI_AI_2_MODEL"
+  | "OPENAI_AI_3_MODEL"
+  | "AI_TIMEOUT_MS",
+  string
+>>;
 
-export function loadAIConfig(env: NodeJS.ProcessEnv = process.env): OpenAIModelConfig {
-  const provider = normalizeProvider(env.AI_PROVIDER);
-  const model = readEnv(env.OPENAI_MODEL, defaultModel);
+export function loadAIConfig(overrides: AIConfigOverrides = {}): OpenAIModelConfig {
+  const defaults = appConfig.ai;
+  const provider = normalizeProvider(overrides.AI_PROVIDER, defaults.provider);
+  const model = readConfig(overrides.OPENAI_MODEL, defaults.speechModel);
+  const hasModelOverride = Boolean(overrides.OPENAI_MODEL?.trim());
 
   return {
     provider,
-    apiKey: env.OPENAI_API_KEY,
-    baseUrl: readEnv(env.OPENAI_BASE_URL, "https://api.openai.com/v1"),
-    speechModel: readEnv(env.OPENAI_SPEECH_MODEL, model),
-    discussionModel: readEnv(env.OPENAI_DISCUSSION_MODEL, model),
-    voteModel: readEnv(env.OPENAI_VOTE_MODEL, model),
-    timeoutMs: readPositiveNumber(env.AI_TIMEOUT_MS, 30000)
+    apiKey: readConfig(overrides.OPENAI_API_KEY, defaults.apiKey),
+    baseUrl: readConfig(overrides.OPENAI_BASE_URL, defaults.baseUrl),
+    speechModel: readConfig(overrides.OPENAI_SPEECH_MODEL, model),
+    discussionModel: readConfig(overrides.OPENAI_DISCUSSION_MODEL, hasModelOverride ? model : defaults.discussionModel),
+    voteModel: readConfig(overrides.OPENAI_VOTE_MODEL, hasModelOverride ? model : defaults.voteModel),
+    playerModels: {
+      ai_1: readConfig(overrides.OPENAI_AI_1_MODEL, hasModelOverride ? model : defaults.playerModels.ai_1),
+      ai_2: readConfig(overrides.OPENAI_AI_2_MODEL, hasModelOverride ? model : defaults.playerModels.ai_2),
+      ai_3: readConfig(overrides.OPENAI_AI_3_MODEL, hasModelOverride ? model : defaults.playerModels.ai_3)
+    },
+    timeoutMs: readPositiveNumber(overrides.AI_TIMEOUT_MS, defaults.timeoutMs)
   };
 }
 
-function normalizeProvider(value: string | undefined): AIProviderName {
+function normalizeProvider(value: string | undefined, fallback: AIProviderName): AIProviderName {
   if (value === "openai") return "openai";
-  return "mock";
+  if (value === "mock") return "mock";
+  return fallback;
 }
 
-function readEnv(value: string | undefined, fallback: string): string {
+function readConfig<T extends string | undefined>(value: string | undefined, fallback: T): T extends string ? string : string | undefined {
   const trimmed = value?.trim();
-  return trimmed ? trimmed : fallback;
+  return (trimmed ? trimmed : fallback) as T extends string ? string : string | undefined;
 }
 
 function readPositiveNumber(value: string | undefined, fallback: number): number {

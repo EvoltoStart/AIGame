@@ -474,6 +474,44 @@ h1 {
   min-height: 88px;
 }
 
+.freechat-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 4px 12px;
+  border: 2px solid var(--cyan);
+  background: rgba(91, 231, 255, 0.08);
+}
+
+.freechat-timer-label {
+  color: var(--cyan);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.freechat-timer-value {
+  color: var(--paper);
+  font-size: 22px;
+  font-weight: 950;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 2px;
+}
+
+.freechat-timer.urgent {
+  border-color: #ff4f5d;
+  background: rgba(255, 79, 93, 0.1);
+  animation: timer-urgent 500ms steps(2, end) infinite;
+}
+
+.freechat-timer.urgent .freechat-timer-value {
+  color: #ff4f5d;
+}
+
+.freechat-timer.urgent .freechat-timer-label {
+  color: #ff4f5d;
+}
+
 .hud-bar h1 {
   font-size: clamp(30px, 4vw, 52px);
 }
@@ -997,7 +1035,7 @@ button.player-seat:hover .avatar-frame {
 
 .action-panel {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 10px;
 }
@@ -1066,7 +1104,97 @@ button.player-seat:hover .avatar-frame {
 .input-footer {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-height: 34px;
+}
+
+.keyboard-hint {
+  color: rgba(255, 255, 255, 0.18);
+  font-size: 10px;
+}
+
+.input-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.voice-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 180px;
+  flex: 0 1 auto;
+}
+
+.voice-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 72px;
+  height: 34px;
+  padding: 0 10px;
+  border: 2px solid rgba(91, 231, 255, 0.42);
+  border-radius: 0;
+  background: #17122c;
+  color: var(--cyan);
+  box-shadow: 3px 3px 0 rgba(10, 6, 19, 0.9);
+  cursor: pointer;
+  transition: transform 120ms steps(2, end), border-color 120ms, color 120ms, background 120ms;
+}
+
+.voice-button span {
+  font-size: 12px;
+  font-weight: 950;
+}
+
+.voice-button:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  border-color: var(--coin);
+  color: var(--coin);
+}
+
+.voice-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+.voice-button.listening {
+  border-color: var(--pink);
+  background: rgba(255, 79, 216, 0.13);
+  color: var(--pink);
+  animation: voice-listening 700ms steps(2, end) infinite;
+}
+
+@keyframes voice-listening {
+  50% {
+    box-shadow: 3px 3px 0 rgba(10, 6, 19, 0.9), 0 0 0 5px rgba(255, 79, 216, 0.16);
+  }
+}
+
+.voice-status {
+  max-width: min(420px, 52vw);
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voice-status.error {
+  color: #ff8a8f;
+}
+
+.input-submit-button {
+  min-width: 150px;
+  margin-left: auto;
 }
 
 .char-count {

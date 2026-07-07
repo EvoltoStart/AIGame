@@ -1,11 +1,23 @@
-import type { Discussion, GameSession, Player, Speech, SpeechIntensity } from "../../shared/game-types";
+import { ABSTAIN_TARGET_ID, type Discussion, type GameSession, type Player, type Speech, type SpeechIntensity } from "../../shared/game-types";
 import { getSpeechIntensity } from "../domain/speech-intensity";
 import { cleanAIText, validatePlayerText } from "./ai-output-validator";
-import type { AIPublicPlayer } from "./ai-types";
+import type { AIAssistInput, AIPublicPlayer } from "./ai-types";
 import type { AIProvider } from "./ai-provider";
 
 export class AIOrchestrator {
   constructor(private readonly provider: AIProvider) {}
+
+  async generateAssist(input: AIAssistInput): Promise<string> {
+    if (!this.provider.generateAssist) {
+      return "我想先听听别人的看法。";
+    }
+    try {
+      const text = await this.provider.generateAssist(input);
+      return cleanAIText(text) || "我再想想，先听听大家的。";
+    } catch {
+      return "我暂时还没有想法，先看看。";
+    }
+  }
 
   async generateTopic(): Promise<string> {
     if (!this.provider.generateTopic) {
@@ -31,7 +43,6 @@ export class AIOrchestrator {
       () => this.provider.generateSpeech(input),
       [game.civilianWord, game.undercoverWord],
       input.intensity,
-      fallbackSpeech(input.intensity),
       getRecentTextContents(game.speeches, game.round)
     );
   }
@@ -53,7 +64,6 @@ export class AIOrchestrator {
       () => this.provider.generateDiscussion(input),
       [game.civilianWord, game.undercoverWord],
       undefined,
-      "我先保留判断，看看后面谁更矛盾。",
       getRecentTextContents([...game.speeches, ...game.discussions], game.round)
     );
   }
@@ -73,11 +83,15 @@ export class AIOrchestrator {
     };
 
     const result = await this.safeGenerateVote(input);
+    if (result === ABSTAIN_TARGET_ID) {
+      return ABSTAIN_TARGET_ID;
+    }
+
     if (candidates.some((candidate) => candidate.id === result)) {
       return result;
     }
 
-    return candidates[0]?.id ?? "";
+    return ABSTAIN_TARGET_ID;
   }
 
   async generateHumanLikeSpeech(game: GameSession, aiPlayer: Player): Promise<string> {
@@ -91,10 +105,14 @@ export class AIOrchestrator {
     };
 
     return this.withTextRetry(
-      () => this.provider.generateHumanLikeSpeech?.(input) ?? Promise.resolve(fallbackHumanLikeSpeech(input.phase)),
+      () => {
+        if (!this.provider.generateHumanLikeSpeech) {
+          throw new Error("AI provider does not support human-like speech generation.");
+        }
+        return this.provider.generateHumanLikeSpeech(input);
+      },
       [],
       undefined,
-      fallbackHumanLikeSpeech(input.phase),
       getRecentTextContents(game.speeches, game.round)
     );
   }
@@ -103,18 +121,24 @@ export class AIOrchestrator {
     generate: () => Promise<string>,
     forbiddenWords: string[],
     intensity: SpeechIntensity | undefined,
-    fallback: string,
     recentContents: string[]
   ): Promise<string> {
+    let lastContent: string | null = null;
+
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const content = await safeGenerateText(generate);
       if (!content) continue;
+      lastContent = content;
 
       const error = validatePlayerText(content, forbiddenWords, intensity, recentContents);
       if (!error) return content;
     }
 
-    return fallback;
+    if (lastContent) {
+      return lastContent;
+    }
+
+    throw new Error("AI 没有返回可用回复。");
   }
 
   private async safeGenerateVote(input: Parameters<AIProvider["generateVote"]>[0]): Promise<string> {
@@ -136,16 +160,6 @@ function getRecentTextContents(items: Array<Speech | Discussion>, round: number)
     .filter((item) => item.round >= round - 1)
     .slice(-10)
     .map((item) => item.content);
-}
-
-function fallbackSpeech(intensity: SpeechIntensity): string {
-  if (intensity === "vague") return "我先说保守点，这个挺日常的。";
-  if (intensity === "medium") return "我补一点，它和生活习惯有点关系。";
-  return "我更想看大家前后有没有矛盾。";
-}
-
-function fallbackHumanLikeSpeech(phase: "speaking" | "questioning"): string {
-  return phase === "questioning" ? "我有点怀疑说得太顺的人。" : "我先随便说下，感觉挺看习惯的。";
 }
 
 async function safeGenerateText(generate: () => Promise<string>): Promise<string | null> {
