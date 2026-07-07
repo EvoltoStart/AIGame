@@ -1,4 +1,4 @@
-import type { AIDiscussionInput, AIHumanLikeSpeechInput, AISpeechInput, AIVoteInput } from "./ai-types";
+import type { AIAssistInput, AIDiscussionInput, AIHumanLikeSpeechInput, AISpeechInput, AIVoteInput } from "./ai-types";
 import { ABSTAIN_TARGET_ID } from "../../shared/game-types";
 import type { OpenAIModelConfig } from "./ai-config";
 import type { AIProvider } from "./ai-provider";
@@ -38,6 +38,22 @@ export class OpenAICompatibleProvider implements AIProvider {
     return this.createChatCompletion(this.config.speechModel, buildHumanLikeSpeechMessages(input), {
       temperature: 0.85
     });
+  }
+
+  async generateAssist(input: AIAssistInput): Promise<string> {
+    return this.createChatCompletion(this.config.speechModel, [
+      {
+        role: "system",
+        content: [
+          "你是一个聚会游戏中的普通玩家。",
+          `你的名字是${input.playerName}。${input.topic}现在${input.phase}。`,
+          "根据对话上下文，生成一句你会说的话。要像真人临场反应——口语化、自然，可以接话、质疑、附和或转移话题。",
+          "绝对不要像AI分析，不要列点，不要提模型/算法/提示词。",
+          "输出一句8-36字的自然发言，直接给台词不要引号。"
+        ].join("\n")
+      },
+      { role: "user", content: input.context ? `当前对话: ${input.context}\n\n说一句:` : "说一句:" }
+    ], { temperature: 0.85 });
   }
 
   async generateTopic(): Promise<string> {

@@ -1,4 +1,4 @@
-import type { AIDiscussionInput, AIHumanLikeSpeechInput, AIPublicPlayer, AISpeechInput, AIVoteInput } from "./ai-types";
+import type { AIAssistInput, AIDiscussionInput, AIHumanLikeSpeechInput, AIPublicPlayer, AISpeechInput, AIVoteInput } from "./ai-types";
 import type { AIProvider } from "./ai-provider";
 
 const vagueLines = [
@@ -69,6 +69,10 @@ export class MockAIProvider implements AIProvider {
   async generateHumanLikeSpeech(input: AIHumanLikeSpeechInput): Promise<string> {
     const lines = input.phase === "questioning" ? questioningHumanLikeLines : firstRoundHumanLikeLines;
     return pickLine(lines, input.selfPlayerId, input.speechHistory.length + 1);
+  }
+
+  async generateAssist(_input: AIAssistInput): Promise<string> {
+    return "我先听听，感觉这个方向有点意思。";
   }
 
   async generateTopic(): Promise<string> {

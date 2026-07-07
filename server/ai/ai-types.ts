@@ -49,6 +49,13 @@ export interface AIVoteInput {
   voteHistory: Vote[];
 }
 
+export interface AIAssistInput {
+  playerName: string;
+  topic: string;
+  phase: string;
+  context: string;
+}
+
 export interface AIHumanLikeSpeechInput {
   selfPlayerId: string;
   topic?: string;

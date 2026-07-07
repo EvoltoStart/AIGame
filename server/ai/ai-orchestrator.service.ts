@@ -1,11 +1,23 @@
 import { ABSTAIN_TARGET_ID, type Discussion, type GameSession, type Player, type Speech, type SpeechIntensity } from "../../shared/game-types";
 import { getSpeechIntensity } from "../domain/speech-intensity";
 import { cleanAIText, validatePlayerText } from "./ai-output-validator";
-import type { AIPublicPlayer } from "./ai-types";
+import type { AIAssistInput, AIPublicPlayer } from "./ai-types";
 import type { AIProvider } from "./ai-provider";
 
 export class AIOrchestrator {
   constructor(private readonly provider: AIProvider) {}
+
+  async generateAssist(input: AIAssistInput): Promise<string> {
+    if (!this.provider.generateAssist) {
+      return "我想先听听别人的看法。";
+    }
+    try {
+      const text = await this.provider.generateAssist(input);
+      return cleanAIText(text) || "我再想想，先听听大家的。";
+    } catch {
+      return "我暂时还没有想法，先看看。";
+    }
+  }
 
   async generateTopic(): Promise<string> {
     if (!this.provider.generateTopic) {

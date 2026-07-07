@@ -224,6 +224,17 @@ export function App() {
     setScreen("playing");
   }, []);
 
+  async function handleAssist() {
+    if (!game || loading || revealing) return;
+    const session = loadSession();
+    const playerId = session?.playerId ?? game.playerId;
+    const secret = session?.secret;
+    await run(async () => {
+      const res = await gameApi.generateAssist(game.gameId, playerId, secret);
+      setInput(res.text);
+    });
+  }
+
   async function handleStartGame() {
     if (!game || game.mode !== "who_is_ai" || game.status !== "preparing") return;
     const session = loadSession();
@@ -436,6 +447,7 @@ export function App() {
                 disabled={false}
                 timeLeft={timeLeft}
                 isMyTurn={true}
+                onAssist={handleAssist}
               />
             ) : game.status === "preparing" ? (
               <PreparingPanel game={game} onStart={handleStartGame} loading={loading} onRefreshGame={() => {
@@ -464,6 +476,7 @@ export function App() {
                 disabled={game.mode === "undercover" ? !human?.alive : !actingPlayerId}
                 timeLeft={timeLeft}
                 isMyTurn={isMyTurn}
+                onAssist={handleAssist}
               />
             )}
           </section>
@@ -851,7 +864,8 @@ function TextInput({
   loading,
   disabled,
   timeLeft,
-  isMyTurn
+  isMyTurn,
+  onAssist
 }: {
   game: PublicGameState;
   actingPlayerName?: string;
@@ -862,6 +876,7 @@ function TextInput({
   disabled?: boolean;
   timeLeft: number;
   isMyTurn: boolean;
+  onAssist: () => void;
 }) {
   const isWhoIsAI = game.mode === "who_is_ai";
   const isFreechat = game.status === "freechat";
@@ -932,6 +947,15 @@ function TextInput({
         <button className="primary-button input-submit-button" type="submit" disabled={inputDisabled || !value.trim()}>
           <Send size={18} />
           {loading ? getLoadingText(game) : game.phase.actionLabel}
+        </button>
+        <button
+          className="ghost-button compact assist-button"
+          type="button"
+          onClick={onAssist}
+          disabled={inputDisabled || loading}
+          title="AI帮你拟一条发言"
+        >
+          嘴替
         </button>
       </div>
     </form>

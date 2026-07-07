@@ -15,6 +15,7 @@ export function createGameRouter(
   router.post("/game/:gameId/discussion", auth, controller.discussion);
   router.post("/game/:gameId/vote", auth, controller.vote);
   router.post("/game/:gameId/start", auth, controller.start);
+  router.post("/game/:gameId/assist", auth, controller.assist);
   router.post("/game/:gameId/restart", auth, controller.restart);
   router.get("/game/:gameId/result", auth, controller.result);
 

@@ -59,6 +59,14 @@ export class GameController {
     response.json(game);
   };
 
+  assist = async (request: Request, response: Response) => {
+    const text = await this.gameService.generateAssist(
+      paramToString(request.params.gameId),
+      String(request.body.playerId ?? request.requestingPlayerId ?? "")
+    );
+    response.json({ text });
+  };
+
   restart = async (request: Request, response: Response) => {
     const game = await this.gameService.restartGame(
       paramToString(request.params.gameId),

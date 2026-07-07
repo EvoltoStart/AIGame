@@ -120,6 +120,29 @@ export class GameService {
     return newGame;
   }
 
+  async generateAssist(gameId: string, playerId: string): Promise<string> {
+    const game = await this.requireGame(gameId);
+    const player = getPlayer(game, playerId);
+    if (!player || player.type !== "human") {
+      throw new GameRuleError("只有真人玩家可以使用嘴替。");
+    }
+    // Build the context: recent speeches, topic, phase
+    const recentSpeechContents = game.speeches.slice(-8).map(s => s.content);
+    const topic = game.topic ? `话题是"${game.topic}"。` : "";
+    const phase = game.status === "freechat" ? "自由讨论中" : "轮流发言中";
+    const context = recentSpeechContents.length > 0
+      ? `最近大家说: ${recentSpeechContents.join(" | ")}`
+      : "还没有人说话";
+
+    const suggestion = await this.ai.generateAssist({
+      playerName: player.name,
+      topic,
+      phase,
+      context
+    });
+    return suggestion.slice(0, 90);
+  }
+
   async generateTopic(): Promise<string> {
     try {
       const topic = await this.ai.generateTopic();
